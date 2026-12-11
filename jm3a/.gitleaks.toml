@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Identifiants publics de l’environnement de démonstration"
+condition = "AND"
+paths = ['''(^|/)(infra/jm3a-realm\.json|compose\.yaml|scripts/recette\.py|mobile/lib/api\.dart)$''']
+regexes = ['''Jm3a-Demo-2026''', '''jm3a_local_(database|catalog|orders|delivery|notifications|identity)''', '''jm3a_local_queue''', '''local-demo-jm3a-internal''', '''local-demo-jm3a-handoff''']

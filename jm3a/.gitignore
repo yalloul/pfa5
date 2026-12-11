@@ -1,0 +1,7 @@
+.env
+backend/target/
+mobile/.dart_tool/
+mobile/build/
+test-results/
+__pycache__/
+scripts/node_modules/

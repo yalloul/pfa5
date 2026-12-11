@@ -1,0 +1,1 @@
+CREATE SEQUENCE IF NOT EXISTS inventory_item_id_seq START WITH 1;

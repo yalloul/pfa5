@@ -1,0 +1,95 @@
+# Jm3a — Livraison groupée de quartier
+
+Projet de fin d’année. L’épicier publie un créneau à un point de remise commun. Les habitants passent des commandes indépendantes. Une fois le minimum atteint à la clôture, un lot regroupe les paniers et les participants partagent le coût du trajet.
+
+## Démarrer la démo
+
+Prérequis : Docker avec Compose, Flutter avec les outils web, Python 3.
+
+```bash
+cd mobile
+flutter pub get
+flutter build web --no-web-resources-cdn
+cd ..
+docker compose build catalog
+docker compose up -d --no-build
+python3 scripts/demo.py
+```
+
+- App et aperçu navigateur : [localhost:8092](http://localhost:8092).
+- Console administrateur : [localhost:8092/admin](http://localhost:8092/admin).
+- Comptes de recette : Nadia, Youssef, Salma, Épicier, Livreur et Admin. Les boutons sur l’écran de connexion ouvrent chacun de ces espaces. Pour utiliser le formulaire, les identifiants sont `nadia`, `youssef`, `salma`, `epicier`, `livreur` et `admin`. Le mot de passe de démo est `Jm3a-Demo-2026`.
+
+Le proxy écoute sur la boucle locale par défaut. Ce profil utilise des comptes et secrets de test, Keycloak en mode développement et la simulation. N’exposez pas ce profil sur Internet.
+
+## App Android et iOS
+
+```bash
+cd mobile
+flutter run -d <appareil> --dart-define=JM3A_API=http://10.0.2.2:8092
+```
+
+`10.0.2.2` est l’adresse de la machine hôte vue depuis l’émulateur Android. Sur simulateur iOS local, utilisez `http://localhost:8092`. Pour un téléphone physique, démarrez un proxy HTTPS de test accessible depuis le téléphone, puis utilisez son URL dans `JM3A_API` et `JM3A_SHARE`. Si vous changez l’origine de l’émetteur Keycloak, configurez `JM3A_PUBLIC_ORIGIN` avant de redémarrer le stack. L’application utilise la localisation du livreur au premier plan, sur demande et avec permission. Les écrans commerçant et livreur sont conçus pour le mobile. Le navigateur permet également de les présenter en démo.
+
+## Parcours de soutenance
+
+1. **Épicier** · Publier un créneau à la résidence, par exemple trois paniers minimum pour un trajet à 15 DH. Il peut actualiser prix, disponibilités et stock.
+2. **Habitants** · Ouvrir le créneau depuis le quartier ou le lien partagé, simuler les frais en fonction du nombre de participants, puis confirmer chacun un panier. Avant la clôture, le client connaît le maximum à payer. Utilisez un profil de navigateur séparé par compte si vous souhaitez conserver plusieurs sessions.
+3. **Épicier** · Utiliser **Simuler la clôture** pour avancer sans attendre. La clôture se fait normalement à l’heure prévue. Dans le détail du créneau, marquer tous les sacs prêts après apparition du lot.
+4. **Admin** · Affecter le lot à Ilyas. Le tableau de bord expose les lots par état, les alertes et le journal. Un admin peut suspendre ou reprendre un lot avec un motif. Il permet aussi de rattacher un commerce à un compte commerçant existant.
+5. **Livreur** · Ouvrir le lot et démarrer la simulation. La position bouge automatiquement, avec une actualisation du suivi du panier toutes les deux secondes. Il peut accélérer la simulation ou utiliser le GPS réel sur un appareil autorisé.
+6. **Habitant** · À l’arrivée, ouvrir le panier, relever le code et le montrer au livreur. Celui-ci enregistre le paiement en espèces et confirme la remise. Il peut signaler une absence avec un motif. Les autres paniers gardent leur part de frais fixée à la clôture.
+7. **Variante** · Clôturer un créneau qui manque le seuil. Les paniers sont annulés, le stock réservé est restitué et les clients reçoivent une alerte.
+
+## Architecture
+
+| Composant | Responsabilité |
+|---|---|
+| Catalogue & Stock | Commerces, catalogue, prix, réservations atomiques, traitements de restitution et consommation du stock. |
+| Commandes groupées | Créneaux, paniers, clés d’idempotence, plafonds, clôture et calcul exact des parts en centimes. |
+| Livraison | Lots, affectations, trace GPS ou simulation, code à usage unique, remises et encaissements. |
+| Notifications | Boîte d’alertes persistante avec état lu ou non lu. |
+| Keycloak et Nginx | Comptes et jetons, routage des API, point d’accès web local. |
+| PostgreSQL et RabbitMQ | Une base logique et un compte PostgreSQL distincts par service, avec migrations Flyway, une base d’identité, files durables et file d’erreurs. |
+
+Les quatre processus partagent une image Spring Boot et sélectionnent leurs routes et migrations au démarrage. Les services PostgreSQL et RabbitMQ restent sur le réseau interne. La clôture écrit les parts et l’outbox dans la même transaction. Le relais publie ensuite, et les consommateurs traitent les événements par identifiant avec des contraintes d’unicité. La confirmation et la clôture partagent un verrou du créneau, avec une vérification de l’heure côté serveur. Chaque service prend ses décisions d’autorisation à partir du rôle et de la ressource ciblée.
+
+### Interfaces importantes
+
+| Méthode et route | Action |
+|---|---|
+| `GET /api/orders/slots/list` | Créneaux encore ouverts. |
+| `POST /api/orders/manage/slots` | Publication par le commerçant. |
+| `POST /api/orders/checkout/{slotId}` | Confirmation avec clé réutilisable pour la même demande. Les lignes transportent la quantité et le prix déjà montré. |
+| `POST /api/orders/manage/slots/{id}/close` | Clôture manuelle après l’heure limite. Le paramètre `simulation` est réservé au mode démo. |
+| `GET /api/orders/mine` | Paniers du client connecté. |
+| `POST /api/delivery/batches/{id}/assign` | Affectation admin avec motif. |
+| `POST /api/delivery/batches/{id}/position` | Position publiée par le livreur affecté, pour un trajet actif. |
+| `GET /api/delivery/track/{orderId}` | Vue de suivi privée et code de remise au point d’arrivée. |
+| `POST /api/delivery/batches/{id}/handoffs/{orderId}/deliver` | Vérifie le code et le montant, puis enregistre la remise. |
+| `GET /api/notifications/inbox` | Notifications du compte connecté. |
+
+Les prix API sont des centimes de dirham. Les états de livraison progressent par lot et par panier. Les coordonnées réelles sont visibles aux acteurs autorisés pendant le trajet. Le code de remise expire quatre heures après l’arrivée et n’est utilisable qu’une fois. Les traces persistées expirent après sept jours. Le suivi dessine le tracé schématique à partir de la position reçue, et l’animation de démo emploie un trajet illustratif.
+
+## Tests et DevSecOps
+
+```bash
+cd mobile
+flutter analyze
+flutter test
+cd ..
+python3 scripts/recette.py
+JM3A_TEST_RESILIENCE=1 python3 scripts/recette.py
+docker run --rm --network jm3a_default -v "$PWD/scripts/charge.js:/test.js:ro" grafana/k6:1.5.0 run /test.js
+```
+
+Le parcours navigateur peut être vérifié avec `npm ci --prefix scripts`, `cd scripts && npx playwright install chromium && npm test` après avoir créé un créneau de démonstration. La recette exerce les rôles, la confirmation concurrente, le plafond de frais, l’annulation, la restitution du stock, le suivi et le code. Son mode reprise redémarre le service Livraison pendant une clôture. Réservez-le à l’environnement de test. Le workflow dans `.github/workflows/quality.yml` construit le web et le backend, exécute la recette et la charge, contrôle les secrets et les vulnérabilités puis produit un SBOM. Pour activer le workflow dans GitHub, initialisez votre dépôt avec ce dossier comme racine.
+
+Le profil livré cible la démonstration sur réseau local. Pour ouvrir un pilote public, configurez la connexion OIDC avec PKCE sur une origine HTTPS et désactivez le flux par mot de passe réservé à la démo. Prévoyez aussi la gestion des comptes de production, les push système en arrière-plan et la vérification sur appareils iOS et Android du pilote. La boîte d’alertes actuelle fonctionne dans l’app. L’encaissement enregistré concerne les espèces à la remise. La prise en charge des frais d’un client absent reste une décision commerciale.
+
+
+## Illustration
+
+`mobile/assets/quartier.jpg` a été générée à partir d’une illustration originale avec ImageGen et redimensionnée pour l’app. Prompt de génération :
+
+> Wide 3:2 editorial illustration for a premium contemporary Moroccan local grocery collective delivery mobile application. Tactile stylized isometric 3D illustration, a sunlit contemporary Casablanca residential corner with lush palms, pale cream apartment blocks and a tiny local grocer with a vivid ultramarine awning. In foreground on the lower right three grocery bags and an electric cargo bicycle, soft stylized shadow, accurate perspective. The whole scene photoreal clay model meets editorial design, deep cobalt blue, dusty warm terracotta, off-white and pistachio green. Quiet clear composition, scene mostly right side but artwork throughout, within an app feature card. Flat warm cream sky. No lettering or signage text whatsoever, no watermark, no logos. Not based on any existing app brand.

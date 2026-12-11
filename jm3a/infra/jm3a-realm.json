@@ -1,0 +1,158 @@
+{
+  "id": "jm3a",
+  "realm": "jm3a",
+  "enabled": true,
+  "sslRequired": "none",
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      {
+        "name": "CUSTOMER"
+      },
+      {
+        "name": "MERCHANT"
+      },
+      {
+        "name": "COURIER"
+      },
+      {
+        "name": "ADMIN"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "jm3a-app",
+      "publicClient": true,
+      "enabled": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "webOrigins": [],
+      "redirectUris": [
+        "${JM3A_PUBLIC_ORIGIN}/oidc/callback",
+        "ma.jm3a.app:/oauthredirect"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "12000000-0000-4000-8000-000000000001",
+      "username": "nadia",
+      "firstName": "Nadia",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "nadia@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "CUSTOMER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000002",
+      "username": "youssef",
+      "firstName": "Youssef",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "youssef@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "CUSTOMER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000003",
+      "username": "salma",
+      "firstName": "Salma",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "salma@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "CUSTOMER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000004",
+      "username": "epicier",
+      "firstName": "Amine",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "epicier@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "MERCHANT"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000005",
+      "username": "livreur",
+      "firstName": "Ilyas",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "livreur@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "COURIER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000006",
+      "username": "admin",
+      "firstName": "Opérations",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "admin@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "ADMIN"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Jm3a-Demo-2026",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

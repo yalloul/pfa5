@@ -1,0 +1,6 @@
+{
+  "name": "jm3a-browser-recipe",
+  "private": true,
+  "scripts": {"test": "node browser-smoke.cjs"},
+  "devDependencies": {"playwright": "1.57.0"}
+}

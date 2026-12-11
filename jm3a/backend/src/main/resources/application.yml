@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: ${JM3A_SERVICE}
+  datasource:
+    url: ${JM3A_DB_URL}
+    username: ${JM3A_DB_USER}
+    password: ${JM3A_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 8
+  flyway:
+    locations: classpath:db/${JM3A_SERVICE}
+  rabbitmq:
+    host: rabbit
+    username: ${RABBIT_USER}
+    password: ${RABBIT_PASSWORD}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 4
+          initial-interval: 500ms
+          multiplier: 2
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+jm3a:
+  service: ${JM3A_SERVICE}
+  keycloak-issuer: ${JM3A_ISSUER}
+  keycloak-jwks: http://identity:8080/auth/realms/jm3a/protocol/openid-connect/certs
+  internal-token: ${JM3A_INTERNAL_TOKEN}
+  demo: ${JM3A_DEMO:false}
+  proof-secret: ${JM3A_PROOF_SECRET}
+
+logging:
+  pattern:
+    level: "%5p [request:%X{requestId:-system}]"

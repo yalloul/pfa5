@@ -1,0 +1,111 @@
+name: jm3a
+x-backend: &backend
+  image: jm3a-backend:local
+  restart: unless-stopped
+  depends_on:
+    postgres: {condition: service_healthy}
+    rabbit: {condition: service_healthy}
+  environment: &backend-env
+    JM3A_ISSUER: ${JM3A_PUBLIC_ORIGIN:-http://localhost:8092}/auth/realms/jm3a
+    JM3A_INTERNAL_TOKEN: ${JM3A_INTERNAL_TOKEN:-local-demo-jm3a-internal}
+    JM3A_DEMO: ${JM3A_DEMO:-true}
+    RABBIT_USER: jm3a
+    RABBIT_PASSWORD: ${RABBIT_PASSWORD:-jm3a_local_queue}
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/actuator/health/readiness"]
+    interval: 8s
+    timeout: 4s
+    retries: 12
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: jm3a_root
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jm3a_local_database}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-jm3a_local_catalog}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-jm3a_local_orders}
+      DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD:-jm3a_local_delivery}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-jm3a_local_notifications}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-jm3a_local_identity}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./infra/init-postgres.sh:/docker-entrypoint-initdb.d/01-services.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U jm3a_root -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  rabbit:
+    image: rabbitmq:4.1-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: jm3a
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASSWORD:-jm3a_local_queue}
+    volumes:
+      - messages:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 6s
+      retries: 25
+  identity:
+    image: quay.io/keycloak/keycloak:26.4.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/jm3a_identity
+      KC_DB_USERNAME: jm3a_identity
+      KC_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-jm3a_local_identity}
+      KC_HTTP_RELATIVE_PATH: /auth
+      JM3A_PUBLIC_ORIGIN: ${JM3A_PUBLIC_ORIGIN:-http://localhost:8092}
+      KC_HOSTNAME: ${JM3A_PUBLIC_ORIGIN:-http://localhost:8092}/auth
+    volumes:
+      - ./infra/jm3a-realm.json:/opt/keycloak/data/import/jm3a-realm.json:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    mem_limit: 850m
+  catalog:
+    <<: *backend
+    build: ./backend
+    environment:
+      <<: *backend-env
+      JM3A_SERVICE: catalog
+      JM3A_DB_URL: jdbc:postgresql://postgres:5432/jm3a_catalog
+      JM3A_DB_USER: jm3a_catalog
+      JM3A_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-jm3a_local_catalog}
+  orders:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      JM3A_SERVICE: orders
+      JM3A_DB_URL: jdbc:postgresql://postgres:5432/jm3a_orders
+      JM3A_DB_USER: jm3a_orders
+      JM3A_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-jm3a_local_orders}
+  delivery:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      JM3A_SERVICE: delivery
+      JM3A_DB_URL: jdbc:postgresql://postgres:5432/jm3a_delivery
+      JM3A_DB_USER: jm3a_delivery
+      JM3A_DB_PASSWORD: ${DELIVERY_DB_PASSWORD:-jm3a_local_delivery}
+      JM3A_PROOF_SECRET: ${JM3A_PROOF_SECRET:-local-demo-jm3a-handoff}
+  notifications:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      JM3A_SERVICE: notifications
+      JM3A_DB_URL: jdbc:postgresql://postgres:5432/jm3a_notifications
+      JM3A_DB_USER: jm3a_notifications
+      JM3A_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-jm3a_local_notifications}
+  gateway:
+    image: nginx:1.28-alpine
+    ports:
+      - "${JM3A_BIND:-127.0.0.1}:${JM3A_PORT:-8092}:8080"
+    volumes:
+      - ./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./mobile/build/web:/usr/share/nginx/html:ro
+    depends_on: [catalog, orders, delivery, notifications, identity]
+volumes:
+  database:
+  messages:
