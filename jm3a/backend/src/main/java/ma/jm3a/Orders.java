@@ -37,25 +37,67 @@ class Orders {
             .defaultHeader("X-Jm3a-Service",token).requestFactory(requestFactory).build();
     }
 
-    record SlotRequest(String point,int closeInMinutes,int handoffInMinutes,int minimum,int capacity,int tripFee) {}
+    record SlotRequest(String point,int closeInMinutes,int handoffInMinutes,int minimum,int capacity,int tripFee,String handoffAt) {}
     record Checkout(String requestKey,List<Catalog.Item> items) {}
     record Intervention(String reason) {}
 
     private static final String SLOT_VIEW="""
         select s.id,s.merchant_id,s.merchant_name,s.zone,s.point,s.closes_at,s.handoff_at,
-        s.minimum,s.capacity,s.trip_fee,s.status,(s.trip_fee+s.minimum-1)/s.minimum max_fee,
+        s.minimum,s.capacity,s.trip_fee,s.status,(select display_name from audience where account=s.courier_id) courier_name,(s.trip_fee+s.minimum-1)/s.minimum max_fee,
         (select count(*) from basket b where b.slot_id=s.id and b.status in ('CONFIRMED','EN_ROUTE','ARRIVED','DELIVERED','ABSENT')) joined
         from slot s
         """;
 
+    private String zone(String actor,String kind) {
+        var rows=db.queryForList("select zone from audience where account=? and kind=?",String.class,actor,kind);
+        if(rows.isEmpty()) throw Errors.forbidden();
+        return rows.getFirst();
+    }
+
     @GetMapping("/slots/list")
-    List<Map<String,Object>> slots() {
-        return db.queryForList(SLOT_VIEW+" where s.status='OPEN' and s.closes_at>now() order by s.handoff_at limit 60");
+    List<Map<String,Object>> slots(Authentication auth) {
+        String customer=Security.require(auth,"CUSTOMER");
+        return db.queryForList(SLOT_VIEW+" where s.zone=? and s.status='OPEN' and s.closes_at>now() order by s.handoff_at limit 60",zone(customer,"CUSTOMER"));
     }
 
     @GetMapping("/slots/{id}")
-    Map<String,Object> slot(@PathVariable String id) {
+    Map<String,Object> invitation(Authentication auth,@PathVariable String id) {
+        String customer=Security.require(auth,"CUSTOMER");
+        return first(db.queryForList(SLOT_VIEW+" where s.id=? and s.zone=? and s.status<>'OFFERED'",id,zone(customer,"CUSTOMER")),"Créneau introuvable.");
+    }
+
+    private Map<String,Object> slot(String id) {
         return first(db.queryForList(SLOT_VIEW+" where s.id=?",id),"Créneau introuvable.");
+    }
+
+    private void invite(String kind,String id,String title,String body,String area) {
+        for(String user:db.queryForList("select account from audience where zone=? and kind=?",String.class,area,kind))
+            bus.publish("notice.user",Map.of("user",user,"title",title,"body",body,"orderId","","slotId",id));
+    }
+
+    @GetMapping("/offers")
+    List<Map<String,Object>> offers(Authentication auth) {
+        String rider=Security.require(auth,"COURIER");
+        return db.queryForList(SLOT_VIEW+" where s.zone=? and (s.status='OFFERED' or (s.status='OPEN' and s.courier_id=?)) and s.closes_at>now() order by s.handoff_at",zone(rider,"COURIER"),rider);
+    }
+
+    @PostMapping("/offers/{id}/accept")
+    Map<String,Object> accept(Authentication auth,@PathVariable String id) {
+        String rider=Security.require(auth,"COURIER");
+        String area=zone(rider,"COURIER");
+        return tx.execute(s -> {
+            var offer=lockedSlot(id);
+            if(!area.equals(offer.get("zone"))) throw Errors.forbidden();
+            if(rider.equals(offer.get("courier_id")) && open(offer)) return slot(id);
+            if(db.update("update slot set status='OPEN', courier_id=? where id=? and status='OFFERED' and closes_at>clock_timestamp()",rider,id)!=1)
+                throw Errors.conflict("Cette course est déjà réservée ou expirée.");
+            audit(rider,"ACCEPT",id,"Course à prix fixe");
+            var when=((Timestamp)offer.get("handoff_at")).toInstant().atZone(java.time.ZoneId.of("Africa/Casablanca"));
+            String date=when.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM à HH:mm"));
+            invite("CUSTOMER",id,offer.get("merchant_name")+" · "+date,offer.get("point")+" · Rejoindre la livraison",area);
+            bus.notice((String)offer.get("owner_id"),"Livreur réservé","Les invitations sont envoyées aux habitants.","");
+            return slot(id);
+        });
     }
 
     @GetMapping("/manage/slots")
@@ -68,18 +110,28 @@ class Orders {
     Map<String,Object> publish(Authentication auth,@RequestBody SlotRequest r) {
         String user=Security.require(auth,"MERCHANT");
         String point=Errors.text(r.point(),150,"Point de remise");
-        if (r.closeInMinutes()<1 || r.handoffInMinutes()<=r.closeInMinutes() || r.handoffInMinutes()>10080 ||
-            r.minimum()<2 || r.capacity()<r.minimum() || r.capacity()>80 || r.tripFee()<0 || r.tripFee()>20_000)
-            throw Errors.bad("Vérifiez les horaires, la capacité et les frais.");
+        Instant now=Instant.now();
+        Instant handoff=now.plusSeconds(60L*r.handoffInMinutes());
+        Instant cutoff=now.plusSeconds(60L*r.closeInMinutes());
+        if(r.handoffAt()!=null) {
+            try { handoff=Instant.parse(r.handoffAt()); }
+            catch(java.time.DateTimeException ex) { throw Errors.bad("Date invalide."); }
+            cutoff=handoff.minusSeconds(1800);
+        }
+        if (!cutoff.isAfter(now) || !handoff.isAfter(cutoff) || handoff.isAfter(now.plusSeconds(8*86400)) ||
+            r.minimum()<2 || r.capacity()!=r.minimum() || r.capacity()>80 || r.tripFee()<=0 || r.tripFee()>20_000 || r.tripFee()%r.capacity()!=0)
+            throw Errors.bad("Choisissez une remise dans les 8 jours, un nombre fixe et un tarif divisible en centimes.");
+        Timestamp closes=Timestamp.from(cutoff), delivery=Timestamp.from(handoff);
         var owner=merchant(user);
         String id=UUID.randomUUID().toString();
         return tx.execute(s -> {
             db.update("""
                 insert into slot(id,merchant_id,owner_id,merchant_name,zone,point,closes_at,handoff_at,minimum,capacity,trip_fee,status)
-                values(?,?,?,?,?,?,now()+?*interval '1 minute',now()+?*interval '1 minute',?,?,?,'OPEN')
-                """,id,owner.get("id"),user,owner.get("name"),owner.get("zone"),point,r.closeInMinutes(),r.handoffInMinutes(),
+                values(?,?,?,?,?,?,?,?,?,?,?,'OFFERED')
+                """,id,owner.get("id"),user,owner.get("name"),owner.get("zone"),point,closes,delivery,
                 r.minimum(),r.capacity(),r.tripFee());
-            audit(user,"PUBLISH",id,"Publication commerçant");
+            audit(user,"PUBLISH",id,"Proposition aux livreurs");
+            invite("COURIER",id,"Nouvelle course · "+owner.get("name"),point+" · Voir le tarif et accepter",(String)owner.get("zone"));
             return slot(id);
         });
     }
@@ -98,6 +150,7 @@ class Orders {
         String key=Errors.text(request.requestKey(),90,"Identifiant de commande");
         List<Catalog.Item> items=validatedItems(request.items());
         String payload=Json.write(json,Map.of("slot",slotId,"items",items));
+        if(!zone(customer,"CUSTOMER").equals(slot(slotId).get("zone"))) throw Errors.forbidden();
         var staged=tx.execute(s -> stage(slotId,customer,name,key,payload));
         String id=(String)staged.get("id");
         if(!"RESERVING".equals(staged.get("status"))) return getBasket(id);
@@ -162,6 +215,7 @@ class Orders {
         }
         int total=items.stream().mapToInt(i->i.quantity()*i.price()).sum();
         db.update("update basket set status='CONFIRMED',subtotal=?,items=?::jsonb where id=?",total,Json.write(json,reserve.lines()),id);
+        if(countConfirmed(slotId)==(int)slot.get("capacity")) finish(slot,"system","Tous les paniers sont confirmés");
         return true;
     }
 
@@ -232,7 +286,7 @@ class Orders {
         tx.executeWithoutResult(s -> {
             var slot=lockedSlot(id);
             if(!Security.is(auth,"ADMIN") && !actor.equals(slot.get("owner_id"))) throw Errors.forbidden();
-            Business.transition((String)slot.get("status"),"OPEN");
+            if(!List.of("OPEN","OFFERED").contains(slot.get("status"))) throw Errors.conflict("Créneau déjà clôturé.");
             cancelSlot(id,reason);
             audit(actor,"CANCEL",id,reason);
         });
@@ -241,7 +295,7 @@ class Orders {
 
     @Scheduled(fixedDelay=4000)
     void due() {
-        var due=db.queryForList("select id from slot where status='OPEN' and closes_at<=now() order by closes_at limit 30",String.class);
+        var due=db.queryForList("select id from slot where status in ('OFFERED','OPEN') and closes_at<=now() order by closes_at limit 30",String.class);
         for(String id:due) tx.executeWithoutResult(s -> finish(lockedSlot(id),"scheduler","Heure limite atteinte"));
     }
 
@@ -255,6 +309,11 @@ class Orders {
     }
 
     private void finish(Map<String,Object> slot,String actor,String why) {
+        if("OFFERED".equals(slot.get("status"))) {
+            if("scheduler".equals(actor)) cancelSlot((String)slot.get("id"),"Aucun livreur disponible.");
+            else throw Errors.conflict("En attente d’un livreur.");
+            return;
+        }
         if(!"OPEN".equals(slot.get("status"))) return;
         String id=(String)slot.get("id");
         var orders=db.queryForList("select id,customer,customer_name,subtotal from basket where slot_id=? and status='CONFIRMED' order by id",id);
@@ -274,8 +333,12 @@ class Orders {
             bus.publish("stock.consume",Map.of("order",oid));
             bus.notice(customer,"Votre créneau est confirmé","Votre panier est prévu pour le départ groupé.",oid);
         }
-        bus.publish("slot.validated",Map.of("slot",id,"merchant",slot.get("merchant_name"),"owner",slot.get("owner_id"),
+        var payload=new HashMap<String,Object>();
+        if(slot.get("courier_id")!=null) payload.put("courier",slot.get("courier_id"));
+        payload.put("tripFee",slot.get("trip_fee"));
+        payload.putAll(Map.of("slot",id,"merchant",slot.get("merchant_name"),"owner",slot.get("owner_id"),
             "point",slot.get("point"),"orders",orders,"handoff",((Timestamp)slot.get("handoff_at")).toInstant().toString()));
+        bus.publish("slot.validated",payload);
         audit(actor,"CLOSE_VALIDATED",id,why);
     }
 
@@ -287,6 +350,9 @@ class Orders {
     private void cancelSlot(String slot,String reason) {
         refusePending(slot);
         db.update("update slot set status='CANCELLED' where id=?",slot);
+        var info=lockedSlot(slot);
+        if(info.get("courier_id")!=null) bus.notice((String)info.get("courier_id"),"Course annulée",reason,"");
+        bus.notice((String)info.get("owner_id"),"Créneau annulé",reason,"");
         var changed=db.queryForList("update basket set status='CANCELLED' where slot_id=? and status='CONFIRMED' returning id,customer",slot);
         for(var row:changed) {
             var id=(String)row.get("id");

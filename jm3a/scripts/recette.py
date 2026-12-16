@@ -9,10 +9,24 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 
 BASE = os.environ.get("JM3A_TEST_ORIGIN", "http://localhost:8092").rstrip("/")
-PASSWORD = os.environ.get("JM3A_TEST_PASSWORD", "Jm3a-Demo-2026")
+
+
+def demo_password():
+    if os.environ.get("JM3A_TEST_PASSWORD"):
+        return os.environ["JM3A_TEST_PASSWORD"]
+    env = Path(__file__).resolve().parents[1] / ".env"
+    if env.is_file():
+        for line in env.read_text().splitlines():
+            if line.startswith("JM3A_TEST_PASSWORD="):
+                return line.split("=", 1)[1]
+    raise RuntimeError("Définissez JM3A_TEST_PASSWORD dans .env ou dans votre terminal.")
+
+
+PASSWORD = demo_password()
 
 
 class Failure(Exception):
@@ -74,16 +88,30 @@ def main():
     wait_for(lambda: request("/api/catalog/products"), timeout=100)
     wait_for(lambda: request("/auth/realms/jm3a/.well-known/openid-configuration").get("issuer"), timeout=110)
     users = {user: wait_for(lambda: login(user), timeout=45)
-             for user in ("epicier", "nadia", "youssef", "salma", "livreur", "admin")}
+             for user in ("epicier", "nadia", "youssef", "salma", "livreur", "admin", "sara", "marketsale")}
 
     def as_user(user, path, data=None, post=False):
         return request(path, token=users[user], data=data, post=post)
 
-    def publish(label, minimum=3, capacity=5, cutoff=30):
-        return as_user("epicier", "/api/orders/manage/slots", {
+    def publish(label, minimum=3, capacity=3, cutoff=30):
+        offer=as_user("epicier", "/api/orders/manage/slots", {
             "point": label, "closeInMinutes": cutoff, "handoffInMinutes": cutoff+30,
-            "minimum": minimum, "capacity": capacity, "tripFee": 1501,
+            "minimum": minimum, "capacity": capacity, "tripFee": 1500,
         })
+        sid=offer["id"]
+        assert offer["status"]=="OFFERED"
+        assert not any(r["id"]==sid for r in as_user("nadia","/api/orders/slots/list"))
+        expect(404,lambda:as_user("nadia",f"/api/orders/slots/{sid}"))
+        expect(409,lambda:as_user("nadia",f"/api/orders/checkout/{sid}",checkout_data()))
+        expect(403,lambda:as_user("nadia",f"/api/orders/offers/{sid}/accept",post=True))
+        for rider in ("livreur","sara"):
+            wait_for(lambda: any(n.get("slot_id")==sid for n in as_user(rider,"/api/notifications/inbox")))
+        result=as_user("livreur",f"/api/orders/offers/{sid}/accept",post=True)
+        expect(409,lambda:as_user("sara",f"/api/orders/offers/{sid}/accept",post=True))
+        assert result["trip_fee"]==1500
+        for customer in ("nadia","salma","youssef"):
+            wait_for(lambda: any(n.get("slot_id")==sid for n in as_user(customer,"/api/notifications/inbox")))
+        return result
 
     def close(id):
         return as_user("epicier", f"/api/orders/manage/slots/{id}/close?simulation=true", post=True)
@@ -94,34 +122,33 @@ def main():
 
     slot = publish("Recette · Résidence Amal")
     sid = slot["id"]
-    assert request(f"/api/orders/slots/{sid}")["max_fee"] == 501
-    assert any(row["id"] == sid for row in request("/api/orders/slots/list"))
+    assert as_user("nadia",f"/api/orders/slots/{sid}")["max_fee"] == 500
+    assert any(row["id"] == sid for row in as_user("nadia","/api/orders/slots/list"))
     expect(403, lambda: as_user("nadia", "/api/orders/manage/slots"))
     expect(404, lambda: request("/internal/catalog/merchant?owner=demo"))
     request_data = {customer: checkout_data() for customer in ("nadia", "youssef", "salma")}
+    resilience = os.environ.get("JM3A_TEST_RESILIENCE") == "1"
+    if resilience:
+        subprocess.run(["docker","compose","stop","delivery"],check=True,capture_output=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         orders = dict(zip(request_data, pool.map(
             lambda user: as_user(user, f"/api/orders/checkout/{sid}", request_data[user]), request_data)))
     duplicate = as_user("nadia", f"/api/orders/checkout/{sid}", request_data["nadia"])
     assert duplicate["id"] == orders["nadia"]["id"]
     expect(409, lambda: as_user("nadia", f"/api/orders/checkout/{sid}", checkout_data()))
-    resilience = os.environ.get("JM3A_TEST_RESILIENCE") == "1"
+    assert close(sid)["status"] == "VALIDATED"
+    assert close(sid)["status"] == "VALIDATED"
     if resilience:
-        subprocess.run(["docker", "compose", "stop", "delivery"], check=True, capture_output=True)
-    try:
-        assert close(sid)["status"] == "VALIDATED"
-        assert close(sid)["status"] == "VALIDATED"
-    finally:
-        if resilience:
-            subprocess.run(["docker", "compose", "start", "delivery"], check=True, capture_output=True)
+        subprocess.run(["docker","compose","start","delivery"],check=True,capture_output=True)
     batch = wait_for(lambda: next((b for b in as_user("admin", "/api/delivery/batches") if b["slot_id"] == sid), None), timeout=50)
     if resilience:
         print("OK · redémarrage de Livraison, lot repris depuis RabbitMQ sans doublon")
     bid = batch["id"]
     assert len([b for b in as_user("admin", "/api/delivery/batches") if b["slot_id"] == sid]) == 1
-    assert sum(next(o["final_fee"] for o in as_user(u, "/api/orders/mine") if o["id"] == h["id"]) for u,h in orders.items()) == 1501
-    courier_id = as_user("admin", "/api/delivery/couriers")[0]["id"]
-    as_user("admin", f"/api/delivery/batches/{bid}/assign", {"courier": courier_id, "reason": "Recette"})
+    assert sum(next(o["final_fee"] for o in as_user(u, "/api/orders/mine") if o["id"] == h["id"]) for u,h in orders.items()) == 1500
+    assert batch["courier_name"]=="Ilyas" and batch["state"]=="ASSIGNED" and batch["trip_fee"]==1500
+    courier_id=batch["courier_id"]
+    assert all(b["id"]!=bid for b in as_user("sara","/api/delivery/batches"))
     expect(409, lambda: as_user("livreur", f"/api/delivery/batches/{bid}/collect", {"simulation": True}))
     as_user("epicier", f"/api/delivery/batches/{bid}/ready", post=True)
     as_user("livreur", f"/api/delivery/batches/{bid}/collect", {"simulation": True})

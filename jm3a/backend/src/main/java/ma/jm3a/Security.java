@@ -34,7 +34,7 @@ class Security {
             .addFilterBefore(new InternalAccess(token), AnonymousAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health/**", "/internal/**").permitAll()
-                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/catalog/products", "/api/orders/slots/**").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/catalog/products").permitAll()
                 .anyRequest().authenticated())
             .oauth2ResourceServer(o -> o.jwt(jwt -> {}))
             .build();
