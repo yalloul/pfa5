@@ -215,7 +215,7 @@ class _EntranceState extends State<Entrance>
     with SingleTickerProviderStateMixin {
   late final AnimationController motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1420),
+    duration: const Duration(milliseconds: 970),
   )..forward();
   @override
   void dispose() {
@@ -227,7 +227,7 @@ class _EntranceState extends State<Entrance>
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
     return ColoredBox(
-      color: ink,
+      color: royal,
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -255,7 +255,7 @@ class _EntranceState extends State<Entrance>
                               i * 8.0,
                               1,
                             )
-                            ..rotateY((1 - t) * 1.2 + (i - 1) * .27)
+                            ..rotateY((1 - t) * 3.4 + (i - 1) * .33)
                             ..rotateX(.22)
                             ..rotateZ((i - 1) * .12),
                           child: Container(
@@ -277,10 +277,12 @@ class _EntranceState extends State<Entrance>
                                 ),
                               ],
                             ),
-                            child: const Icon(
-                              Icons.shopping_bag_outlined,
-                              size: 37,
-                              color: ink,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(18),
+                              child: ProductPicture(
+                                index: [0, 2, 4][i],
+                                size: 75,
+                              ),
                             ),
                           ),
                         ),
@@ -497,16 +499,25 @@ void notice(BuildContext context, Object message) {
 Future<T?> openSheet<T>(BuildContext context, Widget child) =>
     showModalBottomSheet<T>(
       context: context,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: Duration(milliseconds: 190),
+              reverseDuration: Duration(milliseconds: 145),
+            ),
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: paper,
-      builder: (context) => ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .90,
-          maxWidth: 760,
+      builder: (context) => flipPage(
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .90,
+            maxWidth: 760,
+          ),
+          child: child,
         ),
-        child: child,
+        ModalRoute.of(context)!.animation!,
       ),
     );
 
@@ -630,4 +641,56 @@ class _DataFeedState extends State<DataFeed> {
       ],
     ),
   );
+}
+
+Widget flipPage(Widget child, Animation<double> a) => AnimatedBuilder(
+  animation: a,
+  child: child,
+  builder: (context, page) {
+    if (MediaQuery.disableAnimationsOf(context)) return page!;
+    final t = Curves.easeOutCubic.transform(a.value);
+    return Opacity(
+      opacity: t,
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, .0011)
+          ..rotateY((1 - t) * .28)
+          ..rotateX((1 - t) * .08)
+          ..scaleByDouble(.94 + .06 * t, .94 + .06 * t, 1, 1),
+        child: page,
+      ),
+    );
+  },
+);
+
+class ProductPicture extends StatelessWidget {
+  const ProductPicture({super.key, required this.index, this.size = 92});
+  final int? index;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final i = index;
+    if (i == null || i < 0 || i > 8) {
+      return const Icon(Icons.shopping_bag_outlined, color: royal);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox.square(
+        dimension: size,
+        child: OverflowBox(
+          maxWidth: size * 3,
+          maxHeight: size * 3,
+          minWidth: size * 3,
+          minHeight: size * 3,
+          alignment: Alignment((i % 3 - 1).toDouble(), (i ~/ 3 - 1).toDouble()),
+          child: Image.asset(
+            'assets/produits.png',
+            fit: BoxFit.cover,
+            excludeFromSemantics: true,
+          ),
+        ),
+      ),
+    );
+  }
 }
