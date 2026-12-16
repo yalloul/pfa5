@@ -38,7 +38,7 @@ class _Jm3aState extends State<Jm3a> {
   Future<void> start() async {
     final restored = await Future.wait<Object>([
       widget.api.restore(),
-      Future.delayed(const Duration(milliseconds: 1450), () => true),
+      Future.delayed(const Duration(milliseconds: 1050), () => true),
     ]);
     if (mounted) {
       setState(() {
@@ -54,7 +54,8 @@ class _Jm3aState extends State<Jm3a> {
     debugShowCheckedModeBanner: false,
     theme: jmTheme(),
     home: AnimatedSwitcher(
-      duration: const Duration(milliseconds: 360),
+      transitionBuilder: flipPage,
+      duration: const Duration(milliseconds: 175),
       child: opening
           ? const Scaffold(key: ValueKey('opening'), body: Entrance())
           : signedIn
@@ -96,17 +97,14 @@ class _LoginState extends State<Login> {
     super.dispose();
   }
 
-  Future<void> signIn([String? account]) async {
+  Future<void> signIn() async {
     if (busy) return;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      await widget.api.login(
-        account ?? user.text.trim(),
-        account == null ? password.text : demoPassword,
-      );
+      await widget.api.login(user.text.trim(), password.text);
       if (mounted) widget.onLogin();
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -174,13 +172,13 @@ class _LoginState extends State<Login> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Tag(
-                              'Casablanca · Racine',
+                              'Tabriquet · Salé',
                               icon: Icons.place,
                               color: lime,
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              'Vos paniers,\nun seul trajet.',
+                              'Chacun son panier.\nUn seul trajet.',
                               style: Theme.of(context).textTheme.headlineLarge
                                   ?.copyWith(color: Colors.white),
                             ),
@@ -246,36 +244,6 @@ class _LoginState extends State<Login> {
                             busy ? 'Connexion…' : 'Connexion sécurisée',
                           ),
                         ),
-                      if (demoMode) ...[
-                        const SizedBox(height: 19),
-                        Text(
-                          'Comptes de démonstration',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            for (final (caption, account) in const [
-                              ('Nadia', 'nadia'),
-                              ('Youssef', 'youssef'),
-                              ('Salma', 'salma'),
-                              ('Épicier', 'epicier'),
-                              ('Livreur', 'livreur'),
-                              ('Admin', 'admin'),
-                            ])
-                              ActionChip(
-                                label: Text(caption),
-                                onPressed: busy ? null : () => signIn(account),
-                              ),
-                          ],
-                        ),
-                        TextButton(
-                          onPressed: busy ? null : openIdentity,
-                          child: const Text('Connexion sécurisée Keycloak'),
-                        ),
-                      ],
                     ],
                   ),
                 );
@@ -325,7 +293,7 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     checkInbox();
-    timer = Timer.periodic(const Duration(seconds: 7), (_) => checkInbox());
+    timer = Timer.periodic(const Duration(seconds: 4), (_) => checkInbox());
     if (widget.api.role == 'COURIER') unawaited(registerCourier());
   }
 
@@ -403,6 +371,43 @@ class _HomeState extends State<Home> {
         ? Inbox(
             api: widget.api,
             onRead: checkInbox,
+            onSlot: (id) async {
+              if (role == 'CUSTOMER') {
+                setState(() {
+                  invitation = id;
+                  selected = 0;
+                });
+              } else if (role == 'COURIER') {
+                setState(() => selected = 0);
+                try {
+                  final offers = await widget.api.list('/api/orders/offers');
+                  if (!context.mounted) return;
+                  final offer = offers.where((v) => v['id'] == id).firstOrNull;
+                  if (offer == null) {
+                    notice(
+                      context,
+                      'Cette offre est terminée ou a déjà été réservée.',
+                    );
+                    return;
+                  }
+                  await openSheet(
+                    context,
+                    SafeArea(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: OfferTile(
+                          api: widget.api,
+                          item: offer,
+                          refresh: () => Navigator.of(context).pop(),
+                        ),
+                      ),
+                    ),
+                  );
+                } catch (e) {
+                  if (context.mounted) notice(context, e);
+                }
+              }
+            },
             onOrder: (id) {
               if (role == 'CUSTOMER' && id.isNotEmpty) {
                 openSheet(context, Tracking(api: widget.api, id: id));
@@ -432,17 +437,8 @@ class _HomeState extends State<Home> {
     final body = AnimatedSwitcher(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 250),
-      transitionBuilder: (child, a) => FadeTransition(
-        opacity: a,
-        child: SlideTransition(
-          position: Tween(
-            begin: const Offset(.025, .012),
-            end: Offset.zero,
-          ).animate(a),
-          child: child,
-        ),
-      ),
+          : const Duration(milliseconds: 175),
+      transitionBuilder: flipPage,
       child: KeyedSubtree(key: ValueKey(selected), child: view),
     );
     final wide = MediaQuery.sizeOf(context).width >= 850;
@@ -471,14 +467,31 @@ class _HomeState extends State<Home> {
                         ),
                         const SizedBox(width: 12),
                       ],
-                      if (wide || role != 'CUSTOMER')
+                      if (wide)
                         Tag(switch (role) {
                           'MERCHANT' => 'Commerçant',
                           'COURIER' => 'Livreur',
                           'ADMIN' => 'Administration',
                           _ => 'Habitant',
                         }, color: mist),
-                      const SizedBox(width: 4),
+                      if (!wide)
+                        Flexible(
+                          flex: 4,
+                          child: Text(
+                            widget.api.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: 'Notifications',
+                        onPressed: () => setState(() => selected = 2),
+                        icon: Badge.count(
+                          count: unseen,
+                          isLabelVisible: unseen > 0,
+                          child: const Icon(Icons.notifications_none_rounded),
+                        ),
+                      ),
                       IconButton(
                         tooltip: 'Se déconnecter',
                         onPressed: widget.onLogout,
@@ -635,10 +648,11 @@ class Inbox extends StatelessWidget {
     required this.api,
     required this.onRead,
     required this.onOrder,
+    required this.onSlot,
   });
   final Api api;
   final VoidCallback onRead;
-  final ValueChanged<String> onOrder;
+  final ValueChanged<String> onOrder, onSlot;
   @override
   Widget build(BuildContext context) => DataFeed(
     title: 'Alertes',
@@ -656,12 +670,19 @@ class Inbox extends StatelessWidget {
         ),
         title: Text(textValue(item['title'])),
         subtitle: Text(textValue(item['body'])),
+        trailing: item['slot_id'] == null
+            ? null
+            : const Icon(Icons.arrow_outward_rounded, color: royal),
         onTap: () async {
           try {
             await api.post('/api/notifications/inbox/${item['id']}/read');
             refresh();
             onRead();
-            onOrder(textValue(item['order_id'], ''));
+            if (item['slot_id'] != null) {
+              onSlot(item['slot_id'] as String);
+            } else {
+              onOrder(textValue(item['order_id'], ''));
+            }
           } catch (e) {
             if (context.mounted) notice(context, e);
           }

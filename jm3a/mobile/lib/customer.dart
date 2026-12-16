@@ -106,11 +106,7 @@ class FeatureHero extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Tag(
-                    'Racine · Casablanca',
-                    color: lime,
-                    icon: Icons.place,
-                  ),
+                  const Tag('Tabriquet · Salé', color: lime, icon: Icons.place),
                   const SizedBox(height: 9),
                   Text(
                     'Bonjour, $name.',
@@ -177,7 +173,7 @@ class SlotTile extends StatelessWidget {
                 ),
               ),
               Tag(
-                clockTime(slot['handoff_at']),
+                schedule(slot['handoff_at']),
                 icon: Icons.schedule,
                 color: lime,
               ),
@@ -204,7 +200,7 @@ class SlotTile extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               Text(
-                '${cash(slot['max_fee'])} max / panier',
+                '${cash(slot['max_fee'])} / panier',
                 style: const TextStyle(
                   color: royal,
                   fontWeight: FontWeight.w800,
@@ -238,8 +234,7 @@ class _SlotShopState extends State<SlotShop> {
   final quantities = <String, int>{};
   String category = 'Tout';
   String key = requestKey();
-  bool sending = false, forecast = false;
-  int? guests;
+  bool sending = false;
   Timer? timer;
 
   @override
@@ -271,7 +266,7 @@ class _SlotShopState extends State<SlotShop> {
       final result = await SharePlus.instance.share(
         ShareParams(
           text:
-              'Un départ groupé chez ${slot['merchant_name']} à ${clockTime(slot['handoff_at'])} · $link',
+              'Un départ groupé chez ${slot['merchant_name']} à ${schedule(slot['handoff_at'])} · $link',
           sharePositionOrigin: box != null
               ? box.localToGlobal(Offset.zero) & box.size
               : null,
@@ -293,7 +288,7 @@ class _SlotShopState extends State<SlotShop> {
       builder: (context) => AlertDialog(
         title: const Text('Confirmer votre panier ?'),
         content: Text(
-          'Vos produits : ${cash(subtotal)}\nLivraison : ${cash(slot['max_fee'])} maximum.\n\nLe montant final sera calculé à la clôture. Paiement à la remise.',
+          'Vos produits : ${cash(subtotal)}\nLivraison : ${cash(slot['max_fee'])} (fixe).\n\nTotal à la remise · ${cash(subtotal + integer(slot['max_fee']))}.\nDépart confirmé quand tous les paniers sont réunis.',
         ),
         actions: [
           TextButton(
@@ -340,9 +335,7 @@ class _SlotShopState extends State<SlotShop> {
 
   @override
   Widget build(BuildContext context) {
-    final minimum = integer(slot['minimum']),
-        capacity = math.max(integer(slot['capacity']), minimum);
-    final count = guests ?? minimum;
+    final minimum = integer(slot['minimum']);
     final open =
         slot['status'] == 'OPEN' &&
         (dateValue(slot['closes_at'])?.isAfter(DateTime.now()) ?? false);
@@ -401,12 +394,12 @@ class _SlotShopState extends State<SlotShop> {
                     runSpacing: 5,
                     children: [
                       Tag(
-                        'Remise à ${clockTime(slot['handoff_at'])}',
+                        'Remise à ${schedule(slot['handoff_at'])}',
                         icon: Icons.schedule,
                         color: lime,
                       ),
                       Tag(
-                        'Commande avant ${clockTime(slot['closes_at'])}',
+                        'Commande avant ${schedule(slot['closes_at'])}',
                         icon: Icons.hourglass_bottom,
                       ),
                       Tag(labelState(slot['status'])),
@@ -424,52 +417,24 @@ class _SlotShopState extends State<SlotShop> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '${integer(slot['joined'])} sur $minimum paniers requis · ${cash(slot['max_fee'])} maximum de livraison',
+                          '${integer(slot['joined'])} sur $minimum paniers requis · ${cash(slot['max_fee'])} de livraison par panier',
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(height: 5),
-                        InkWell(
-                          onTap: () => setState(() => forecast = !forecast),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  forecast
-                                      ? Icons.expand_less
-                                      : Icons.auto_graph,
-                                  size: 18,
-                                  color: royal,
-                                ),
-                                const SizedBox(width: 7),
-                                const Expanded(
-                                  child: Text(
-                                    'Simuler le partage des frais',
-                                    style: TextStyle(
-                                      color: royal,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        Text(
+                          "Trajet de ${cash(slot['trip_fee'])} partagé entre $minimum voisins · Tarif fixe",
                         ),
-                        if (forecast && count >= 2) ...[
-                          Text(
-                            '$count paniers · jusqu’à ${cash((integer(slot['trip_fee']) + count - 1) ~/ count)} par panier',
-                          ),
-                          if (capacity > minimum)
-                            Slider(
-                              value: count.toDouble(),
-                              min: minimum.toDouble(),
-                              max: capacity.toDouble(),
-                              divisions: capacity - minimum,
-                              label: '$count',
-                              onChanged: (n) =>
-                                  setState(() => guests = n.round()),
-                            ),
-                        ],
+                        const SizedBox(height: 10),
+                        LinearProgressIndicator(
+                          value: minimum > 0
+                              ? (integer(slot['joined']) / minimum).clamp(
+                                  0.0,
+                                  1.0,
+                                )
+                              : 0,
+                          borderRadius: BorderRadius.circular(6),
+                          minHeight: 6,
+                        ),
                       ],
                     ),
                   ),
@@ -512,17 +477,9 @@ class _SlotShopState extends State<SlotShop> {
                           padding: const EdgeInsets.fromLTRB(11, 10, 6, 10),
                           child: Row(
                             children: [
-                              CircleAvatar(
-                                backgroundColor: p['category'] == 'Légumes'
-                                    ? lime
-                                    : mist,
-                                child: Icon(
-                                  p['category'] == 'Boulangerie'
-                                      ? Icons.bakery_dining_outlined
-                                      : Icons.shopping_basket_outlined,
-                                  color: ink,
-                                  size: 19,
-                                ),
+                              ProductPicture(
+                                index: p['photo'] as int?,
+                                size: 94,
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -535,39 +492,62 @@ class _SlotShopState extends State<SlotShop> {
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
+                                    if (textValue(
+                                      p['description'],
+                                      '',
+                                    ).isNotEmpty)
+                                      Text(
+                                        textValue(p['description']),
+                                        style: const TextStyle(
+                                          color: quiet,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    const SizedBox(height: 6),
                                     Text(
-                                      '${cash(p['price'])} · ${p['unit']}',
+                                      "${cash(p['price'])} · ${p['unit']}",
                                       style: const TextStyle(
-                                        color: quiet,
-                                        fontSize: 12,
+                                        color: royal,
+                                        fontWeight: FontWeight.bold,
                                       ),
                                     ),
+                                    if (integer(p['remaining']) == 0)
+                                      const Text('Rupture de stock'),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Retirer ${p['name']}',
+                                          onPressed:
+                                              sending ||
+                                                  (quantities[p['id']] ?? 0) ==
+                                                      0
+                                              ? null
+                                              : () => change(p, -1),
+                                          icon: const Icon(
+                                            Icons.remove_circle_outline,
+                                          ),
+                                        ),
+                                        Text('${quantities[p['id']] ?? 0}'),
+                                        IconButton(
+                                          tooltip: 'Ajouter ${p['name']}',
+                                          onPressed:
+                                              sending ||
+                                                  (quantities[p['id']] ?? 0) >=
+                                                      math.min(
+                                                        integer(p['remaining']),
+                                                        99,
+                                                      )
+                                              ? null
+                                              : () => change(p, 1),
+                                          icon: const Icon(
+                                            Icons.add_circle,
+                                            color: royal,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Retirer ${p['name']}',
-                                onPressed:
-                                    sending || (quantities[p['id']] ?? 0) == 0
-                                    ? null
-                                    : () => change(p, -1),
-                                icon: const Icon(Icons.remove_circle_outline),
-                              ),
-                              Text('${quantities[p['id']] ?? 0}'),
-                              IconButton(
-                                tooltip: 'Ajouter ${p['name']}',
-                                onPressed:
-                                    sending ||
-                                        (quantities[p['id']] ?? 0) >=
-                                            math.min(
-                                              integer(p['remaining']),
-                                              99,
-                                            )
-                                    ? null
-                                    : () => change(p, 1),
-                                icon: const Icon(
-                                  Icons.add_circle,
-                                  color: royal,
                                 ),
                               ),
                             ],
@@ -591,7 +571,7 @@ class _SlotShopState extends State<SlotShop> {
                     label: Text(
                       sending
                           ? 'Envoi…'
-                          : 'Commander · ${cash(subtotal)} + livraison',
+                          : 'Commander · ${cash(subtotal + integer(slot['max_fee']))}',
                     ),
                   ),
                 ),
@@ -633,13 +613,18 @@ class Baskets extends StatelessWidget {
                 textValue(item['merchant_name']),
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              Tag(labelState(item['status']), color: lime),
+              Tag(
+                item['slot_status'] == 'OPEN' && item['status'] == 'CONFIRMED'
+                    ? 'Panier confirmé · Groupe en cours'
+                    : labelState(item['status']),
+                color: lime,
+              ),
             ],
           ),
           const SizedBox(height: 6),
           Text(textValue(item['point']), style: const TextStyle(color: quiet)),
           Text(
-            'Produits ${cash(item['subtotal'])} · ${item['final_fee'] == null ? 'Livraison max. ${cash(item['max_fee'])}' : 'Livraison ${cash(item['final_fee'])}'}',
+            'Produits ${cash(item['subtotal'])} · ${item['final_fee'] == null ? 'Livraison fixe ${cash(item['max_fee'])}' : 'Livraison ${cash(item['final_fee'])}'}',
           ),
           const SizedBox(height: 12),
           if (item['status'] != 'CANCELLED' && item['status'] != 'REJECTED')

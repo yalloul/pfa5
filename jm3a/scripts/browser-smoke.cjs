@@ -2,7 +2,11 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 const origin = process.env.JM3A_TEST_ORIGIN || 'http://localhost:8092';
-const password = process.env.JM3A_TEST_PASSWORD || 'Jm3a-Demo-2026';
+const fs = require('node:fs');
+const envPath = require('node:path').join(__dirname, '..', '.env');
+const password = process.env.JM3A_TEST_PASSWORD ||
+  (fs.existsSync(envPath) && fs.readFileSync(envPath, 'utf8').match(/^JM3A_TEST_PASSWORD=(.+)$/m)?.[1]);
+if (!password) throw new Error('Définissez JM3A_TEST_PASSWORD dans .env ou dans votre terminal.');
 
 async function textVisible(page, expected) {
   await page.waitForFunction(text => document.body.innerText.includes(text), expected, {timeout: 25_000});
@@ -17,26 +21,27 @@ async function chromeRecipe() {
     });
     const client = await phone.newPage();
     await client.goto(origin);
-    await textVisible(client, 'Comptes de démonstration');
-    await client.locator('[aria-label="Nadia"]').first().click();
+    await textVisible(client, 'Se connecter');
+    assert.doesNotMatch(await client.locator('body').ariaSnapshot(), /Comptes de démonstration|Nadia/);
+    await client.getByRole('textbox').first().fill('nadia');
+    await client.locator('input[type=password]').first().fill(password);
+    await client.getByRole('button',{name:'Se connecter'}).click();
     await textVisible(client, 'Les prochains départs');
     await client.getByRole('button', {name: 'Voir le créneau'}).first().click();
     await client.getByRole('button', {name: 'Partager le créneau'}).waitFor({timeout: 25_000});
     const details = await client.locator('body').ariaSnapshot();
-    assert.match(details,/Épicerie Amal|Remise à/);
+    assert.match(details,/Carrefour Market|Remise à/);
 
     const desktop = await browser.newContext({viewport: {width: 1300, height: 900}});
     const admin = await desktop.newPage();
     await admin.goto(origin + '/admin');
-    await textVisible(admin, 'Connexion sécurisée Keycloak');
-    await admin.getByText('Connexion sécurisée Keycloak', {exact: true}).click();
-    await admin.locator('#username').fill('admin', {timeout: 20_000});
-    await admin.locator('#password').fill(password);
-    await admin.locator('#kc-login').click();
-    await admin.waitForURL(origin + '/admin', {timeout: 25_000});
+    await textVisible(admin, 'Se connecter');
+    await admin.getByRole('textbox').first().fill('admin');
+    await admin.locator('input[type=password]').first().fill(password);
+    await admin.getByRole('button',{name:'Se connecter'}).click();
     await admin.getByRole('button', {name: 'Commerces'}).waitFor({timeout: 25_000});
     assert.equal(new URL(admin.url()).searchParams.has('code'), false);
-    console.log('OK · parcours client sur viewport mobile et console d’administration via OIDC/PKCE');
+    console.log('OK · parcours client sur viewport mobile et console d’administration via formulaire');
   } finally {
     await browser.close();
   }

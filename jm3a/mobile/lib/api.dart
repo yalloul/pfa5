@@ -14,7 +14,7 @@ import 'browser_session.dart';
 
 typedef Data = Map<String, dynamic>;
 const demoMode = bool.fromEnvironment('JM3A_DEMO', defaultValue: true);
-const demoPassword = 'Jm3a-Demo-2026';
+
 const apiOrigin = String.fromEnvironment('JM3A_API');
 const shareOrigin = String.fromEnvironment('JM3A_SHARE');
 const _oidcBase = '/auth/realms/jm3a/protocol/openid-connect';
@@ -350,6 +350,7 @@ String clockTime(dynamic value) {
 }
 
 String labelState(dynamic value) => switch (value) {
+  'OFFERED' => 'En attente du livreur',
   'OPEN' => 'Ouvert',
   'VALIDATED' => 'Validé',
   'CANCELLED' => 'Annulé',
@@ -381,3 +382,14 @@ List<(double, double)> gpsTrace(dynamic payload) {
         ),
   ];
 }
+
+String schedule(dynamic value) {
+  final date = dateValue(value);
+  if (date == null) return '—';
+  final t = tz.TZDateTime.from(date, _casablanca);
+  return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')} · ${clockTime(value)}';
+}
+
+DateTime moroccoNow() => tz.TZDateTime.now(_casablanca);
+DateTime moroccoTime(DateTime day, int hour, int minute) =>
+    tz.TZDateTime(_casablanca, day.year, day.month, day.day, hour, minute);

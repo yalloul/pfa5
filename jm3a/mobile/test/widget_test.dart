@@ -10,7 +10,7 @@ import 'package:jm3a/operations.dart';
 class DemoApi extends Api {
   @override
   Future<void> login(String user, String password) async {
-    if (password != demoPassword) throw const ApiError('Refusé');
+    if (password != 'test') throw const ApiError('Refusé');
     profile = {
       'given_name': user == 'admin' ? 'Opérations' : 'Nadia',
       'realm_access': {
@@ -38,7 +38,10 @@ void main() {
         home: Login(api: api, onLogin: () => signedIn = true),
       ),
     );
-    await tester.tap(find.text('Admin'));
+    expect(find.text('Admin'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'admin');
+    await tester.enterText(find.byType(TextField).last, 'test');
+    await tester.tap(find.text('Se connecter'));
     await tester.pumpAndSettle();
     expect(signedIn, isTrue);
     expect(api.role, 'ADMIN');
@@ -66,7 +69,7 @@ void main() {
       ),
     );
     expect(find.text('Encore 1 panier pour confirmer'), findsOneWidget);
-    expect(find.text('5,01 DH max / panier'), findsOneWidget);
+    expect(find.text('5,01 DH / panier'), findsOneWidget);
     await tester.tap(find.text('Voir le créneau'));
     expect(opened, isTrue);
     expect(tester.takeException(), isNull);

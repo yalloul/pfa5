@@ -12,46 +12,53 @@ class MerchantBoard extends StatelessWidget {
   final Api api;
   @override
   Widget build(BuildContext context) => DataFeed(
-    title: 'Créneaux du commerce',
+    title: api.role == 'ADMIN' ? 'Tous les créneaux' : 'Mes créneaux',
     subtitle: 'Publiez les départs et préparez les paniers par lot.',
     load: () => api.list('/api/orders/manage/slots'),
     emptyTitle: 'Aucun départ publié',
     emptyDetail:
         'Créez un créneau pour ouvrir les commandes de votre quartier.',
-    action: (refresh) => FilledButton.icon(
-      onPressed: () async {
-        if (await openSheet<bool>(context, PublishSlot(api: api)) == true) {
-          refresh();
-        }
-      },
-      icon: const Icon(Icons.add_rounded),
-      label: const Text('Publier un créneau'),
-    ),
+    action: api.role == 'ADMIN'
+        ? null
+        : (refresh) => FilledButton.icon(
+            onPressed: () async {
+              if (await openSheet<bool>(context, PublishSlot(api: api)) ==
+                  true) {
+                refresh();
+              }
+            },
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Publier un créneau'),
+          ),
     row: (context, item, refresh) => Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           HeadlineRow(
-            title: textValue(item['point']),
+            title: textValue(item['merchant_name']),
             state: labelState(item['status']),
           ),
           const SizedBox(height: 6),
           Text(
-            '${item['joined']} / ${item['minimum']} paniers requis · Remise ${clockTime(item['handoff_at'])}',
+            '${item['joined']} / ${item['minimum']} paniers requis · Remise ${schedule(item['handoff_at'])}',
           ),
+          Text("${item['point']} · ${cash(item['trip_fee'])}"),
+          if (item['courier_name'] != null)
+            Text("Livreur · ${item['courier_name']}"),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              OutlinedButton.icon(
-                onPressed: () async {
-                  await openSheet(context, Preparation(api: api, slot: item));
-                  refresh();
-                },
-                icon: const Icon(Icons.inventory_2_outlined, size: 17),
-                label: const Text('Voir la préparation'),
-              ),
+              if (item['status'] != 'OFFERED')
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await openSheet(context, Preparation(api: api, slot: item));
+                    refresh();
+                  },
+                  icon: const Icon(Icons.inventory_2_outlined, size: 17),
+                  label: const Text('Voir la préparation'),
+                ),
               if (demoMode && item['status'] == 'OPEN')
                 OutlinedButton(
                   onPressed: () async {
@@ -74,7 +81,7 @@ class MerchantBoard extends StatelessWidget {
                   },
                   child: const Text('Simuler la clôture'),
                 ),
-              if (item['status'] == 'OPEN')
+              if (['OPEN', 'OFFERED'].contains(item['status']))
                 TextButton(
                   onPressed: () async {
                     final reason = await askText(
@@ -111,35 +118,43 @@ class PublishSlot extends StatefulWidget {
 }
 
 class _PublishSlotState extends State<PublishSlot> {
-  final fields = [
-    TextEditingController(text: 'Entrée de la résidence Amal'),
-    TextEditingController(text: '30'),
-    TextEditingController(text: '60'),
-    TextEditingController(text: '3'),
-    TextEditingController(text: '12'),
-    TextEditingController(text: '15'),
-  ];
+  final point = TextEditingController(text: 'Entrée de la résidence Amal');
+  final count = TextEditingController(text: '3');
+  final price = TextEditingController(text: '15');
+  late DateTime when = moroccoNow().add(const Duration(days: 1));
+  TimeOfDay time = const TimeOfDay(hour: 18, minute: 0);
   bool saving = false;
-  final form = GlobalKey<FormState>();
+  int get n => int.tryParse(count.text) ?? 0;
+  int get fee => toCents(price.text);
+  bool get valid =>
+      point.text.trim().isNotEmpty &&
+      n >= 2 &&
+      n <= 80 &&
+      fee > 0 &&
+      fee <= 20000 &&
+      fee % n == 0;
   @override
   void dispose() {
-    for (final c in fields) {
-      c.dispose();
-    }
+    point.dispose();
+    count.dispose();
+    price.dispose();
     super.dispose();
   }
 
   Future<void> save() async {
-    if (!form.currentState!.validate() || saving) return;
+    if (saving || !valid) return;
     setState(() => saving = true);
     try {
       await widget.api.post('/api/orders/manage/slots', {
-        'point': fields[0].text.trim(),
-        'closeInMinutes': int.parse(fields[1].text),
-        'handoffInMinutes': int.parse(fields[2].text),
-        'minimum': int.parse(fields[3].text),
-        'capacity': int.parse(fields[4].text),
-        'tripFee': toCents(fields[5].text),
+        'point': point.text.trim(),
+        'minimum': n,
+        'capacity': n,
+        'tripFee': fee,
+        'handoffAt': moroccoTime(
+          when,
+          time.hour,
+          time.minute,
+        ).toUtc().toIso8601String(),
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -150,59 +165,78 @@ class _PublishSlotState extends State<PublishSlot> {
   }
 
   @override
-  Widget build(BuildContext context) => Form(
-    key: form,
-    child: ListView(
-      shrinkWrap: true,
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      children: [
-        Text(
-          'Nouveau créneau',
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        const SizedBox(height: 13),
-        for (final (i, label) in [
-          'Point de remise',
-          'Clôture dans (minutes)',
-          'Remise dans (minutes)',
-          'Minimum de paniers',
-          'Capacité du lot',
-          'Coût total du trajet (DH)',
-        ].indexed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: TextFormField(
-              controller: fields[i],
-              enabled: !saving,
-              decoration: InputDecoration(labelText: label),
-              keyboardType: i == 0
-                  ? TextInputType.streetAddress
-                  : const TextInputType.numberWithOptions(decimal: true),
-              validator: (value) =>
-                  {
-                    if (i == 0)
-                      ((value ?? '').trim().isNotEmpty)
-                    else if (i == 5)
-                      toCents(value ?? '') >= 0
-                    else
-                      (int.tryParse(value ?? '') ?? -1) > 0,
-                  }.contains(true)
-                  ? null
-                  : 'Valeur invalide.',
-            ),
-          ),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: saving ? null : save,
-          child: Text(saving ? 'Publication…' : 'Publier'),
-        ),
-      ],
+  Widget build(BuildContext context) => ListView(
+    shrinkWrap: true,
+    padding: EdgeInsets.fromLTRB(
+      20,
+      0,
+      20,
+      20 + MediaQuery.viewInsetsOf(context).bottom,
     ),
+    children: [
+      Text(
+        'Nouveau créneau',
+        style: Theme.of(context).textTheme.headlineMedium,
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: point,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(labelText: 'Point de remise'),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.calendar_today),
+        title: Text('Remise le ${when.day}/${when.month}/${when.year}'),
+        onTap: () async {
+          final now = moroccoNow();
+          final day = await showDatePicker(
+            context: context,
+            initialDate: when,
+            firstDate: now,
+            lastDate: now.add(const Duration(days: 7)),
+          );
+          if (day != null && mounted) setState(() => when = day);
+        },
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.access_time),
+        title: Text(time.format(context)),
+        subtitle: const Text('Heure du Maroc · clôture 30 min avant'),
+        onTap: () async {
+          final v = await showTimePicker(context: context, initialTime: time);
+          if (v != null && mounted) setState(() => time = v);
+        },
+      ),
+      TextField(
+        controller: count,
+        keyboardType: TextInputType.number,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(labelText: 'Nombre fixe de clients'),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        controller: price,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(labelText: 'Prix du trajet (DH)'),
+      ),
+      const SizedBox(height: 12),
+      Panel(
+        color: mist,
+        child: Text(
+          valid
+              ? '${cash(fee)} pour le livreur · ${cash(fee ~/ n)} par client.\nLes voisins seront invités dès qu’un livreur accepte.'
+              : 'Choisissez un lieu, 2 à 80 clients et un prix divisible en parts égales.',
+        ),
+      ),
+      const SizedBox(height: 12),
+      FilledButton(
+        onPressed: valid && !saving ? save : null,
+        child: Text(saving ? 'Envoi…' : 'Proposer aux livreurs'),
+      ),
+    ],
   );
 }
 
@@ -329,10 +363,7 @@ class CatalogBoard extends StatelessWidget {
     row: (context, p, refresh) => Panel(
       child: ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: const CircleAvatar(
-          backgroundColor: mist,
-          child: Icon(Icons.inventory_2_outlined, color: royal),
-        ),
+        leading: ProductPicture(index: p['photo'] as int?, size: 49),
         title: Text(
           textValue(p['name']),
           style: Theme.of(context).textTheme.titleMedium,
@@ -461,6 +492,72 @@ class _ProductEditorState extends State<ProductEditor> {
   );
 }
 
+class OfferTile extends StatelessWidget {
+  const OfferTile({
+    super.key,
+    required this.api,
+    required this.item,
+    required this.refresh,
+  });
+  final Api api;
+  final Data item;
+  final VoidCallback refresh;
+  @override
+  Widget build(BuildContext context) {
+    final offered = item['status'] == 'OFFERED';
+    final price = cash(item['trip_fee']);
+    return Panel(
+      color: offered ? mist : Colors.white,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            textValue(item['merchant_name']),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          Text('${schedule(item['handoff_at'])} · ${item['point']}'),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Tag('$price · fixe', color: lime),
+              Tag("${item['joined']} / ${item['capacity']} paniers"),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (offered)
+            FilledButton.icon(
+              icon: const Icon(Icons.directions_bike),
+              label: Text('Accepter · $price'),
+              onPressed: () async {
+                if (!await confirm(
+                  context,
+                  'Réserver cette course ?',
+                  'Le tarif est fixé à $price. Le départ sera confirmé une fois les paniers réunis.',
+                )) {
+                  return;
+                }
+                if (!context.mounted) return;
+                await perform(
+                  context,
+                  () => api.post("/api/orders/offers/${item['id']}/accept"),
+                  refresh,
+                );
+              },
+            )
+          else
+            const Text(
+              'Course réservée · En attente des paniers',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class CourierBoard extends StatelessWidget {
   const CourierBoard({super.key, required this.api, required this.history});
   final Api api;
@@ -469,26 +566,33 @@ class CourierBoard extends StatelessWidget {
   Widget build(BuildContext context) => DataFeed(
     title: history ? 'Historique des tournées' : 'Mes tournées',
     subtitle: history
-        ? 'Consultez les lots terminés.'
-        : 'Collecte, position et remises par panier.',
-    load: () async =>
-        (await api.list('/api/delivery/batches'))
-            .where((e) => (e['state'] == 'FINISHED') == history)
-            .toList(),
+        ? 'Vos livraisons terminées.'
+        : 'Les nouvelles courses sont proposées à tarif fixe.',
+    interval: 4,
+    load: () async {
+      final jobs = await api.list('/api/delivery/batches');
+      return [
+        if (!history) ...await api.list('/api/orders/offers'),
+        ...jobs.where((e) => (e['state'] == 'FINISHED') == history),
+      ];
+    },
     emptyTitle: 'Aucune tournée',
     emptyDetail: history
-        ? 'Les tournées terminées apparaîtront ici.'
-        : 'Les affectations apparaissent dès qu’un admin vous confie un lot.',
-    row: (context, b, refresh) => BatchTile(
-      item: b,
-      onOpen: () async {
-        await openSheet(
-          context,
-          BatchDetails(api: api, batchId: b['id'] as String),
-        );
-        refresh();
-      },
-    ),
+        ? 'Vos courses terminées apparaîtront ici.'
+        : 'Les nouvelles propositions apparaîtront ici.',
+    row: (context, b, refresh) =>
+        b.containsKey('trip_fee') && b.containsKey('status')
+        ? OfferTile(api: api, item: b, refresh: refresh)
+        : BatchTile(
+            item: b,
+            onOpen: () async {
+              await openSheet(
+                context,
+                BatchDetails(api: api, batchId: b['id'] as String),
+              );
+              refresh();
+            },
+          ),
   );
 }
 
@@ -548,6 +652,12 @@ class _AdminBoardState extends State<AdminBoard> {
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          OutlinedButton.icon(
+            onPressed: () => openSheet(context, MerchantBoard(api: widget.api)),
+            icon: const Icon(Icons.calendar_month),
+            label: const Text('Gérer les créneaux'),
+          ),
+          const SizedBox(height: 10),
           Panel(
             color: ink,
             child: Column(
@@ -744,6 +854,8 @@ class BatchTile extends StatelessWidget {
           runSpacing: 5,
           children: [
             Tag('${item['bags']} sac(s)', icon: Icons.shopping_bag_outlined),
+            if (item['trip_fee'] != null)
+              Tag(cash(item['trip_fee']), color: lime),
             if (item['courier_name'] != null)
               Tag(textValue(item['courier_name']), icon: Icons.directions_bike),
             if (item['prepared'] == true)

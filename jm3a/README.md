@@ -1,12 +1,14 @@
 # Jm3a — Livraison groupée de quartier
 
-Projet de fin d’année. L’épicier publie un créneau à un point de remise commun. Les habitants passent des commandes indépendantes. Une fois le minimum atteint à la clôture, un lot regroupe les paniers et les participants partagent le coût du trajet.
+Projet de fin d’année. L’épicier publie un créneau à un point de remise commun. Les habitants passent des commandes indépendantes. Une fois tous les paniers confirmés, un lot regroupe les paniers et les participants partagent le coût du trajet.
 
 ## Démarrer la démo
 
 Prérequis : Docker avec Compose, Flutter avec les outils web, Python 3.
 
 ```bash
+# Premier démarrage seulement, si le mot de passe local est absent
+grep -qs '^JM3A_TEST_PASSWORD=' .env || printf '\nJM3A_TEST_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
 cd mobile
 flutter pub get
 flutter build web --no-web-resources-cdn
@@ -18,7 +20,7 @@ python3 scripts/demo.py
 
 - App et aperçu navigateur : [localhost:8092](http://localhost:8092).
 - Console administrateur : [localhost:8092/admin](http://localhost:8092/admin).
-- Comptes de recette : Nadia, Youssef, Salma, Épicier, Livreur et Admin. Les boutons sur l’écran de connexion ouvrent chacun de ces espaces. Pour utiliser le formulaire, les identifiants sont `nadia`, `youssef`, `salma`, `epicier`, `livreur` et `admin`. Le mot de passe de démo est `Jm3a-Demo-2026`.
+- Identifiants dans `infra/jm3a-realm.json` et mot de passe local dans le fichier ignoré `.env` (valeur simple sans guillemets). Conservez ce fichier après le premier import, car modifier cette variable ne réinitialise pas les comptes existants. Le formulaire n’affiche aucun compte prérempli. Les comptes sont importés à la première initialisation de Keycloak. Si une ancienne démo existe, utilisez un nom de projet Compose distinct, par exemple `COMPOSE_PROJECT_NAME=jm3a-sale` dans `.env`, afin de préserver les volumes existants.
 
 Le proxy écoute sur la boucle locale par défaut. Ce profil utilise des comptes et secrets de test, Keycloak en mode développement et la simulation. N’exposez pas ce profil sur Internet.
 
@@ -33,10 +35,10 @@ flutter run -d <appareil> --dart-define=JM3A_API=http://10.0.2.2:8092
 
 ## Parcours de soutenance
 
-1. **Épicier** · Publier un créneau à la résidence, par exemple trois paniers minimum pour un trajet à 15 DH. Il peut actualiser prix, disponibilités et stock.
-2. **Habitants** · Ouvrir le créneau depuis le quartier ou le lien partagé, simuler les frais en fonction du nombre de participants, puis confirmer chacun un panier. Avant la clôture, le client connaît le maximum à payer. Utilisez un profil de navigateur séparé par compte si vous souhaitez conserver plusieurs sessions.
-3. **Épicier** · Utiliser **Simuler la clôture** pour avancer sans attendre. La clôture se fait normalement à l’heure prévue. Dans le détail du créneau, marquer tous les sacs prêts après apparition du lot.
-4. **Admin** · Affecter le lot à Ilyas. Le tableau de bord expose les lots par état, les alertes et le journal. Un admin peut suspendre ou reprendre un lot avec un motif. Il permet aussi de rattacher un commerce à un compte commerçant existant.
+1. **Épicier** · Market Salé choisit la date et l’heure marocaines, le lieu, le nombre exact de participants et le prix du trajet. Le montant doit être divisible en centimes. Les commandes ferment 30 minutes avant la remise. Le script de démonstration réserve le créneau Carrefour à J+7 à 18 h avec Ilyas et laisse Market Salé libre.
+2. **Livreurs** · Les deux livreurs voient la proposition dans leurs alertes. Le premier qui accepte réserve la course au tarif fixé. La course dépend encore du remplissage du groupe.
+3. **Habitants** · La cloche ouvre le catalogue correspondant. Chaque client de la résidence Amal confirme son propre panier. La troisième confirmation déclenche le départ groupé à 15 DH pour trois clients, soit 5 DH chacun. Le prix des articles est indépendant des frais de livraison.
+4. **Épicier et admin** · Marquez les sacs prêts depuis la préparation du magasin. Le livreur est déjà affecté. L’admin peut superviser les créneaux, les annuler avec motif avant validation et gérer les lots.
 5. **Livreur** · Ouvrir le lot et démarrer la simulation. La position bouge automatiquement, avec une actualisation du suivi du panier toutes les deux secondes. Il peut accélérer la simulation ou utiliser le GPS réel sur un appareil autorisé.
 6. **Habitant** · À l’arrivée, ouvrir le panier, relever le code et le montrer au livreur. Celui-ci enregistre le paiement en espèces et confirme la remise. Il peut signaler une absence avec un motif. Les autres paniers gardent leur part de frais fixée à la clôture.
 7. **Variante** · Clôturer un créneau qui manque le seuil. Les paniers sont annulés, le stock réservé est restitué et les clients reçoivent une alerte.
@@ -58,8 +60,10 @@ Les quatre processus partagent une image Spring Boot et sélectionnent leurs rou
 
 | Méthode et route | Action |
 |---|---|
-| `GET /api/orders/slots/list` | Créneaux encore ouverts. |
+| `GET /api/orders/slots/list` | Créneaux ouverts de la résidence du client connecté. |
 | `POST /api/orders/manage/slots` | Publication par le commerçant. |
+| `GET /api/orders/offers` | Offres du quartier et réservations du livreur. |
+| `POST /api/orders/offers/{id}/accept` | Réservation exclusive et invitations aux clients. |
 | `POST /api/orders/checkout/{slotId}` | Confirmation avec clé réutilisable pour la même demande. Les lignes transportent la quantité et le prix déjà montré. |
 | `POST /api/orders/manage/slots/{id}/close` | Clôture manuelle après l’heure limite. Le paramètre `simulation` est réservé au mode démo. |
 | `GET /api/orders/mine` | Paniers du client connecté. |
@@ -80,7 +84,7 @@ flutter test
 cd ..
 python3 scripts/recette.py
 JM3A_TEST_RESILIENCE=1 python3 scripts/recette.py
-docker run --rm --network jm3a_default -v "$PWD/scripts/charge.js:/test.js:ro" grafana/k6:1.5.0 run /test.js
+docker run --rm -e JM3A_TEST_PASSWORD="$(sed -n 's/^JM3A_TEST_PASSWORD=//p' .env)" --network jm3a_default -v "$PWD/scripts/charge.js:/test.js:ro" grafana/k6:1.5.0 run /test.js
 ```
 
 Le parcours navigateur peut être vérifié avec `npm ci --prefix scripts`, `cd scripts && npx playwright install chromium && npm test` après avoir créé un créneau de démonstration. La recette exerce les rôles, la confirmation concurrente, le plafond de frais, l’annulation, la restitution du stock, le suivi et le code. Son mode reprise redémarre le service Livraison pendant une clôture. Réservez-le à l’environnement de test. Le workflow dans `.github/workflows/quality.yml` construit le web et le backend, exécute la recette et la charge, contrôle les secrets et les vulnérabilités puis produit un SBOM. Pour activer le workflow dans GitHub, initialisez votre dépôt avec ce dossier comme racine.
@@ -93,3 +97,10 @@ Le profil livré cible la démonstration sur réseau local. Pour ouvrir un pilot
 `mobile/assets/quartier.jpg` a été générée à partir d’une illustration originale avec ImageGen et redimensionnée pour l’app. Prompt de génération :
 
 > Wide 3:2 editorial illustration for a premium contemporary Moroccan local grocery collective delivery mobile application. Tactile stylized isometric 3D illustration, a sunlit contemporary Casablanca residential corner with lush palms, pale cream apartment blocks and a tiny local grocer with a vivid ultramarine awning. In foreground on the lower right three grocery bags and an electric cargo bicycle, soft stylized shadow, accurate perspective. The whole scene photoreal clay model meets editorial design, deep cobalt blue, dusty warm terracotta, off-white and pistachio green. Quiet clear composition, scene mostly right side but artwork throughout, within an app feature card. Flat warm cream sky. No lettering or signage text whatsoever, no watermark, no logos. Not based on any existing app brand.
+
+
+## Produits de démonstration
+
+Prix et stocks fictifs. Planche originale de neuf produits intégrée dans Flutter sous `mobile/assets/produits.png`. Prompt utilisé avec ImageGen intégré.
+
+> Create a single perfect square commercial product photo contact sheet, 3 columns by 3 rows, 9 separate exactly equally sized square photos, full bleed no gaps or borders. Realistic high-end online grocery product photography, each product centered with generous breathing room, fills 73 percent of its own cell, seamless light warm ivory studio background throughout, soft realistic floor shadows, beautiful warm sidelight, vivid natural colors, crisp and delicious photorealism. Moroccan products. NO TEXT, NO labels NO graphics. Top row left to right: group of 3 sweet Moroccan oranges, cut open half with bright fresh green leaves; bright ripe vine tomatoes with green stems; 2 traditional round flat sesame Moroccan khobz loaves. Middle row left to right: small blue and white Moroccan ceramic bowl of marinated green and purple olives; one single full white glass milk bottle with blue cap unlabeled; one bunch of vibrant fresh mint. Bottom row left to right: brown eggs in a 6 egg kraft carton open; bunch of yellow bananas; small clear glass jar showing golden amber honey inside with wooden dipper. Perfectly aligned invisible grid 3x3, each subject fully visible with margins.
