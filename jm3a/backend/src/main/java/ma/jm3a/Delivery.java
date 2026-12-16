@@ -46,11 +46,15 @@ class Delivery {
         bus.handle(message,event -> {
             String batch=UUID.randomUUID().toString();
             int inserted=db.update("""
-                insert into delivery_batch(id,slot_id,merchant,owner_id,point,handoff_at,state)
-                values(?,?,?,?,?,?,'WAITING') on conflict(slot_id) do nothing
+                insert into delivery_batch(id,slot_id,merchant,owner_id,point,handoff_at,state,courier_id,trip_fee)
+                values(?,?,?,?,?, ?,case when cast(? as text) is null then 'WAITING' else 'ASSIGNED' end,?,?) on conflict(slot_id) do nothing
                 """,batch,event.field("slot"),event.field("merchant"),event.field("owner"),event.field("point"),
-                Timestamp.from(Instant.parse(event.field("handoff"))));
+                Timestamp.from(Instant.parse(event.field("handoff"))),event.field("courier"),event.field("courier"),event.payload().get("tripFee"));
             if(inserted==0) return;
+            if(event.field("courier")!=null) {
+                audit(event.field("courier"),"ASSIGN",batch,"Créneau accepté avant ouverture");
+                bus.notice(event.field("courier"),"Course confirmée",event.field("merchant")+" · "+event.field("point"),"");
+            }
             if(event.payload().get("orders") instanceof List<?> orders) for(Object item:orders) {
                 var row=(Map<?,?>)item;
                 db.update("insert into handoff(order_id,batch_id,customer,customer_name,due) values(?,?,?,?,?)",

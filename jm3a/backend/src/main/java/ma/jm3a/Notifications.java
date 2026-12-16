@@ -18,14 +18,14 @@ class Notifications {
 
     @RabbitListener(queues="jm3a.notifications")
     void receive(Message message) {
-        bus.handle(message, e -> db.update("insert into notification(id,recipient,title,body,order_id) values(?,?,?,?,?)",
-            e.id(),e.field("user"),e.field("title"),e.field("body"),e.field("orderId")));
+        bus.handle(message, e -> db.update("insert into notification(id,recipient,title,body,order_id,slot_id) values(?,?,?,?,?,?)",
+            e.id(),e.field("user"),e.field("title"),e.field("body"),e.field("orderId"),e.field("slotId")));
     }
 
     @GetMapping("/inbox")
     List<Map<String,Object>> list(Authentication auth) {
         return db.queryForList("""
-            select id,title,body,order_id,created_at,read_at from notification
+            select id,title,body,order_id,slot_id,created_at,read_at from notification
             where recipient=? order by created_at desc limit 80
             """,auth.getName());
     }
