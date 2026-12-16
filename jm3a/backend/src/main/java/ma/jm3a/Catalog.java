@@ -29,7 +29,7 @@ class Catalog {
     @GetMapping("/api/catalog/products")
     List<Map<String,Object>> products(@RequestParam(defaultValue="epicerie-amal") String merchant) {
         return db.queryForList("""
-            select id,name,unit,category,price,stock-reserved as remaining
+            select id,name,unit,category,price,description,photo,stock-reserved as remaining
             from product where merchant_id=? and available order by category,name
             """,merchant);
     }

@@ -50,6 +50,11 @@ jobs:
         with:
           name: flutter-web
           path: mobile/build/web
+      - name: Generate a temporary demo password
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "JM3A_TEST_PASSWORD=$password" >> "$GITHUB_ENV"
       - name: Build Spring Boot et exécution des tests Maven
         run: docker compose build catalog
       - name: Démarrer les services Docker
@@ -67,7 +72,7 @@ jobs:
           npm test
       - name: Charge des API publiques
         run: |
-          docker run --rm --network jm3a_default \
+          docker run --rm -e JM3A_TEST_PASSWORD --network jm3a_default \
             --volume "$PWD/scripts/charge.js:/test.js:ro" grafana/k6:1.5.0 run /test.js
       - name: Recueillir les diagnostics
         if: always()
@@ -94,7 +99,7 @@ jobs:
       - name: Analyse statique
         run: docker run --rm -v "$PWD:/src:ro" -w /src semgrep/semgrep:1.141.0 semgrep scan --config p/default --metrics=off --error
       - name: Construire l’image à analyser
-        run: docker compose build catalog
+        run: JM3A_TEST_PASSWORD="$(openssl rand -hex 24)" docker compose build catalog
       - name: Scanner les dépendances et l’image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:

@@ -54,7 +54,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
@@ -73,7 +73,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
@@ -92,7 +92,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
@@ -100,7 +100,7 @@
     {
       "id": "12000000-0000-4000-8000-000000000004",
       "username": "epicier",
-      "firstName": "Amine",
+      "firstName": "Carrefour Market",
       "lastName": "Démo",
       "enabled": true,
       "email": "epicier@demo.invalid",
@@ -111,7 +111,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
@@ -130,7 +130,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
@@ -149,7 +149,45 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Jm3a-Demo-2026",
+          "value": "${JM3A_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000007",
+      "username": "marketsale",
+      "firstName": "Market Salé",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "marketsale@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "MERCHANT"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${JM3A_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "12000000-0000-4000-8000-000000000008",
+      "username": "sara",
+      "firstName": "Sara",
+      "lastName": "Démo",
+      "enabled": true,
+      "email": "sara@demo.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "COURIER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${JM3A_TEST_PASSWORD}",
           "temporary": false
         }
       ]
