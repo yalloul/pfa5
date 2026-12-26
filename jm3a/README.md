@@ -2,29 +2,54 @@
 
 Projet de fin d’année. L’épicier publie un créneau à un point de remise commun. Les habitants passent des commandes indépendantes. Une fois tous les paniers confirmés, un lot regroupe les paniers et les participants partagent le coût du trajet.
 
-## Démarrer la démo
+## Lancer la plateforme en local
 
-Prérequis : Docker avec Compose, Flutter avec les outils web, Python 3.
+Installez Docker avec le plugin Compose. Sur Mac, ouvrez Docker Desktop et attendez que son moteur soit prêt. Exécutez les commandes depuis le dossier `jm3a`. Docker télécharge les images et les dépendances à la première compilation. Aucun SDK Flutter ou Java n’est nécessaire sur la machine pour le lancement web.
+
+Lors de la première installation, créez un mot de passe de démo dans le fichier local `.env`. Si ce fichier contient déjà le mot de passe utilisé lors de l’import Keycloak, conservez cette valeur.
 
 ```bash
-# Premier démarrage seulement, si le mot de passe local est absent
-grep -qs '^JM3A_TEST_PASSWORD=' .env || printf '\nJM3A_TEST_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
-cd mobile
-flutter pub get
-flutter build web --no-web-resources-cdn
-cd ..
-docker compose build catalog
-docker compose up -d --no-build
-python3 scripts/demo.py
+grep -qs '^JM3A_TEST_PASSWORD=' .env || (umask 077 && printf '\nJM3A_TEST_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env)
 ```
 
-- App et aperçu navigateur : [localhost:8092](http://localhost:8092).
-- Console administrateur : [localhost:8092/admin](http://localhost:8092/admin).
-- Identifiants dans `infra/jm3a-realm.json` et mot de passe local dans le fichier ignoré `.env` (valeur simple sans guillemets). Conservez ce fichier après le premier import, car modifier cette variable ne réinitialise pas les comptes existants. Le formulaire n’affiche aucun compte prérempli. Les comptes sont importés à la première initialisation de Keycloak. Si une ancienne démo existe, utilisez un nom de projet Compose distinct, par exemple `COMPOSE_PROJECT_NAME=jm3a-sale` dans `.env`, afin de préserver les volumes existants.
+Cette commande construit et démarre **toute la plateforme** et attend qu’elle soit disponible.
 
-Le proxy écoute sur la boucle locale par défaut. Ce profil utilise des comptes et secrets de test, Keycloak en mode développement et la simulation. N’exposez pas ce profil sur Internet.
+```bash
+docker compose up --build --wait
+```
+
+| Accès | Adresse |
+|---|---|
+| Application et parcours client, commerçant et livreur | [Application Jm3a](http://localhost:8092) |
+| Supervision | [Administration Jm3a](http://localhost:8092/admin) |
+| État de la passerelle | [État du service](http://localhost:8092/status) |
+
+Les comptes utilisent le mot de passe configuré dans `.env` lors du premier import Keycloak.
+
+| Rôle | Identifiants |
+|---|---|
+| Habitants de la résidence Amal | `nadia`, `youssef`, `salma` |
+| Carrefour Market et Market Salé | `epicier`, `marketsale` |
+| Ilyas et Sara | `livreur`, `sara` |
+| Administration | `admin` |
+
+Les catalogues et les comptes sont initialisés automatiquement sur des volumes neufs. Pour préparer le scénario Carrefour avec les invitations déjà envoyées, exécutez facultativement `python3 scripts/demo.py` depuis `jm3a` avec Python 3 sur la machine. Le parcours peut aussi être réalisé intégralement depuis l’interface.
+
+### Ce que fait Docker Compose
+
+1. Docker construit l’application Spring Boot, utilisée par quatre conteneurs distincts, et compile Flutter Web dans une image de construction. L’image finale de la passerelle contient les fichiers web compilés et les sert via Nginx.
+2. PostgreSQL initialise cinq bases logiques au premier démarrage. Chaque domaine dispose de son compte et de ses tables. Flyway applique ses migrations au démarrage de chaque service. Keycloak importe les utilisateurs de démonstration si le realm est absent.
+3. Compose attend PostgreSQL et RabbitMQ avant de lancer le backend. La passerelle démarre lorsque les quatre services Spring Boot sont prêts et que le realm Keycloak répond.
+4. Le navigateur reçoit Flutter Web depuis la passerelle. Les requêtes d’authentification vont à Keycloak. Les API de catalogue, de commandes, de livraison et de notifications sont routées vers leurs services respectifs.
+5. Les volumes nommés conservent les données PostgreSQL et les messages persistants de RabbitMQ. `docker compose stop` arrête les conteneurs. Relancez-les avec la même commande de démarrage. `docker compose ps` et `docker compose logs --tail=100` aident à identifier un service indisponible.
+
+En cas de port déjà occupé, définissez ensemble `JM3A_PORT` et `JM3A_PUBLIC_ORIGIN` avec le nouveau port dans `.env`. Si une ancienne installation précède les huit comptes actuels, gardez ses volumes et utilisez un nom de projet Compose distinct via `COMPOSE_PROJECT_NAME`. Modifier le mot de passe dans `.env` après l’import ne change pas le mot de passe des comptes déjà créés.
+
+Le profil local utilise Keycloak en mode développement, des comptes fictifs et la simulation. Seule la passerelle est publiée sur la boucle locale par défaut.
 
 ## App Android et iOS
+
+Docker démarre le serveur et l’interface web. Pour une exécution native, installez le SDK Flutter et lancez le même code sur votre émulateur ou appareil depuis la machine hôte.
 
 ```bash
 cd mobile
@@ -55,6 +80,18 @@ flutter run -d <appareil> --dart-define=JM3A_API=http://10.0.2.2:8092
 | PostgreSQL et RabbitMQ | Une base logique et un compte PostgreSQL distincts par service, avec migrations Flyway, une base d’identité, files durables et file d’erreurs. |
 
 Les quatre processus partagent une image Spring Boot et sélectionnent leurs routes et migrations au démarrage. Les services PostgreSQL et RabbitMQ restent sur le réseau interne. La clôture écrit les parts et l’outbox dans la même transaction. Le relais publie ensuite, et les consommateurs traitent les événements par identifiant avec des contraintes d’unicité. La confirmation et la clôture partagent un verrou du créneau, avec une vérification de l’heure côté serveur. Chaque service prend ses décisions d’autorisation à partir du rôle et de la ressource ciblée.
+
+### Du créneau à la remise
+
+| Étape | Écriture et échanges |
+|---|---|
+| Création | Commandes vérifie le commerçant auprès de Catalogue, enregistre le créneau en `OFFERED` et publie les invitations destinées aux livreurs de la zone. |
+| Acceptation | Commandes verrouille le créneau pendant l’acceptation. Le premier livreur obtient la réservation, le créneau passe à `OPEN` et les invitations deviennent visibles dans les boîtes d’alertes des habitants de la zone. |
+| Panier | Le client choisit ses articles et confirme avec une clé d’idempotence. Catalogue réserve le stock aux prix soumis, et Commandes n’accepte le panier que si le créneau est ouvert et la capacité disponible. |
+| Groupe complet | Le dernier panier valide le groupe. Pour 15 DH et trois paniers, chacun doit exactement 5 DH de frais. Commandes inscrit les parts et ses événements dans la même transaction. RabbitMQ relaie la consommation de stock, la création du lot et les alertes. |
+| Préparation et trajet | Le commerçant marque les sacs prêts. Le livreur affecté collecte, envoie ses positions GPS ou démarre le trajet simulé. Le client consulte le suivi de son propre panier. |
+| Remise | Livraison vérifie le code et le montant reçu, enregistre la remise et publie le nouvel état pour Commandes et Notifications. |
+| Groupe incomplet | À la clôture, Commandes annule le créneau et les paniers concernés. Catalogue libère les réservations et Notifications informe les utilisateurs concernés. |
 
 ### Interfaces importantes
 
