@@ -1,6 +1,7 @@
 name: jm3a
 x-backend: &backend
   image: jm3a-backend:local
+  pull_policy: never
   restart: unless-stopped
   depends_on:
     postgres: {condition: service_healthy}
@@ -65,6 +66,20 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     mem_limit: 850m
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /auth/realms/jm3a/.well-known/openid-configuration HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r status <&3
+          [[ "$$status" == HTTP/1.1\ 200\ * ]]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 30s
   catalog:
     <<: *backend
     build: ./backend
@@ -100,13 +115,25 @@ services:
       JM3A_DB_USER: jm3a_notifications
       JM3A_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-jm3a_local_notifications}
   gateway:
-    image: nginx:1.28-alpine
+    build:
+      context: ./mobile
+      args:
+        JM3A_DEMO: ${JM3A_DEMO:-true}
     ports:
       - "${JM3A_BIND:-127.0.0.1}:${JM3A_PORT:-8092}:8080"
     volumes:
       - ./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./mobile/build/web:/usr/share/nginx/html:ro
-    depends_on: [catalog, orders, delivery, notifications, identity]
+    depends_on:
+      catalog: {condition: service_healthy}
+      orders: {condition: service_healthy}
+      delivery: {condition: service_healthy}
+      notifications: {condition: service_healthy}
+      identity: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/index.html"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 volumes:
   database:
   messages:
