@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!pubspec.yaml
+!pubspec.lock
+!lib/
+!lib/**
+!assets/
+!assets/**
+!web/
+!web/**
