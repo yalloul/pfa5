@@ -46,19 +46,13 @@ jobs:
     needs: flutter
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: flutter-web
-          path: mobile/build/web
       - name: Generate a temporary demo password
         run: |
           password=$(openssl rand -hex 24)
           echo "::add-mask::$password"
           echo "JM3A_TEST_PASSWORD=$password" >> "$GITHUB_ENV"
-      - name: Build Spring Boot et exécution des tests Maven
-        run: docker compose build catalog
-      - name: Démarrer les services Docker
-        run: docker compose up -d --no-build
+      - name: Construire et démarrer la plateforme
+        run: docker compose up --build --wait
       - name: Recette PostgreSQL, concurrence, rôles et reprise RabbitMQ
         env:
           JM3A_TEST_RESILIENCE: '1'
