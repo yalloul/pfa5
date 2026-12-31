@@ -1,0 +1,5 @@
+# Optional local demo on trusted Wi-Fi. Keep the default loopback binding too.
+services:
+  gateway:
+    ports:
+      - "${JM3A_WIFI_IP:?Set the Mac Wi-Fi IPv4 address}:${JM3A_PORT:-8092}:8080"

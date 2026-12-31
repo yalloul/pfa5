@@ -110,7 +110,7 @@ Les quatre processus partagent une image Spring Boot et sélectionnent leurs rou
 | `POST /api/delivery/batches/{id}/handoffs/{orderId}/deliver` | Vérifie le code et le montant, puis enregistre la remise. |
 | `GET /api/notifications/inbox` | Notifications du compte connecté. |
 
-Les prix API sont des centimes de dirham. Les états de livraison progressent par lot et par panier. Les coordonnées réelles sont visibles aux acteurs autorisés pendant le trajet. Le code de remise expire quatre heures après l’arrivée et n’est utilisable qu’une fois. Les traces persistées expirent après sept jours. Le suivi dessine le tracé schématique à partir de la position reçue, et l’animation de démo emploie un trajet illustratif.
+Les prix API sont des centimes de dirham. Les états de livraison progressent par lot et par panier. Les coordonnées réelles sont visibles aux acteurs autorisés pendant le trajet. Le code de remise expire quatre heures après l’arrivée et n’est utilisable qu’une fois. Les traces persistées expirent après sept jours. La carte affiche les 60 dernières positions GPS pendant le trajet. La simulation utilise un déplacement illustratif.
 
 ## Tests et DevSecOps
 
@@ -124,7 +124,7 @@ JM3A_TEST_RESILIENCE=1 python3 scripts/recette.py
 docker run --rm -e JM3A_TEST_PASSWORD="$(sed -n 's/^JM3A_TEST_PASSWORD=//p' .env)" --network jm3a_default -v "$PWD/scripts/charge.js:/test.js:ro" grafana/k6:1.5.0 run /test.js
 ```
 
-Le parcours navigateur peut être vérifié avec `npm ci --prefix scripts`, `cd scripts && npx playwright install chromium && npm test` après avoir créé un créneau de démonstration. La recette exerce les rôles, la confirmation concurrente, le plafond de frais, l’annulation, la restitution du stock, le suivi et le code. Son mode reprise redémarre le service Livraison pendant une clôture. Réservez-le à l’environnement de test. Le workflow dans `.github/workflows/quality.yml` construit le web et le backend, exécute la recette et la charge, contrôle les secrets et les vulnérabilités puis produit un SBOM. Pour activer le workflow dans GitHub, initialisez votre dépôt avec ce dossier comme racine.
+Le parcours navigateur peut être vérifié avec `npm ci --prefix scripts`, `cd scripts && npx playwright install chromium && npm test` après avoir créé un créneau de démonstration. La recette exerce les rôles, la confirmation concurrente, le plafond de frais, l’annulation, la restitution du stock, le suivi et le code. Son mode reprise redémarre le service Livraison pendant une clôture. Réservez-le à l’environnement de test. Le workflow dans `.github/workflows/quality.yml` construit le web et le backend, exécute la recette et la charge, contrôle les secrets et les vulnérabilités puis produit un SBOM. Le workflow se trouve à la racine du dépôt parent et utilise le répertoire de travail jm3a.
 
 Le profil livré cible la démonstration sur réseau local. Pour ouvrir un pilote public, configurez la connexion OIDC avec PKCE sur une origine HTTPS et désactivez le flux par mot de passe réservé à la démo. Prévoyez aussi la gestion des comptes de production, les push système en arrière-plan et la vérification sur appareils iOS et Android du pilote. La boîte d’alertes actuelle fonctionne dans l’app. L’encaissement enregistré concerne les espèces à la remise. La prise en charge des frais d’un client absent reste une décision commerciale.
 
@@ -141,3 +141,50 @@ Le profil livré cible la démonstration sur réseau local. Pour ouvrir un pilot
 Prix et stocks fictifs. Planche originale de neuf produits intégrée dans Flutter sous `mobile/assets/produits.png`. Prompt utilisé avec ImageGen intégré.
 
 > Create a single perfect square commercial product photo contact sheet, 3 columns by 3 rows, 9 separate exactly equally sized square photos, full bleed no gaps or borders. Realistic high-end online grocery product photography, each product centered with generous breathing room, fills 73 percent of its own cell, seamless light warm ivory studio background throughout, soft realistic floor shadows, beautiful warm sidelight, vivid natural colors, crisp and delicious photorealism. Moroccan products. NO TEXT, NO labels NO graphics. Top row left to right: group of 3 sweet Moroccan oranges, cut open half with bright fresh green leaves; bright ripe vine tomatoes with green stems; 2 traditional round flat sesame Moroccan khobz loaves. Middle row left to right: small blue and white Moroccan ceramic bowl of marinated green and purple olives; one single full white glass milk bottle with blue cap unlabeled; one bunch of vibrant fresh mint. Bottom row left to right: brown eggs in a 6 egg kraft carton open; bunch of yellow bananas; small clear glass jar showing golden amber honey inside with wooden dipper. Perfectly aligned invisible grid 3x3, each subject fully visible with margins.
+
+### Démontrer l’utilité de Jm3a
+
+1. Sur un créneau ouvert à trois places, confirmer un panier puis choisir **Annuler mon panier** avant le remplissage. Vérifier que la place revient et que le stock redevient disponible après traitement du message. Recommander avec un nouveau panier. À la clôture, le serveur bloque le désistement.
+2. Réunir trois clients pour un trajet à 15 DH. Chaque client règle ses produits et 5 DH à la remise. Après la livraison, ouvrir les paniers et choisir **Donner mon avis**. La note de 1 à 5 est requise pour envoyer un avis. La question sur l’achat imprévu est facultative.
+3. Ouvrir **Bilan des commandes** chez l’épicier puis chez l’administrateur. Le premier voit son commerce, le second l’ensemble. Les ventes correspondent aux produits remis, hors frais. Le nombre d’achats imprévus est rapporté aux réponses oui/non, sans compter les non-réponses. Les données de démonstration sont incluses. Les mises à jour de livraison arrivent par RabbitMQ. Rouvrir le bilan pour actualiser.
+4. Dans **Historique → Bilan de mes tournées**, le livreur consulte les tarifs cumulés et la durée entre collecte et dernière remise. Le bilan examine les 100 dernières tournées au maximum et exclut les lots simulés, incomplets ou sans mesures. Les espèces incluent les produits et ne constituent pas la rémunération du livreur.
+
+Pour un pilote, comparer sur des jours et horaires similaires les ventes avec et sans invitation. Mesurer aussi attente, trajet d’approche, kilomètres et dépenses du livreur. Une réponse positive au questionnaire est une déclaration, pas une preuve causale. Une course groupée à 15 DH reste une seule course à 15 DH.
+
+### Géolocalisation et carte de livraison
+
+- **Client** — Dans les départs, toucher « Détecter mon quartier ». Après accord, le GPS est lu une fois. Nominatim reçoit des coordonnées arrondies à trois décimales. Les distances à vol d’oiseau sont calculées localement. Les invitations restent limitées à la résidence du compte. La détection est facultative.
+- **Épicier** — Dans « Nouveau créneau », toucher la carte pour associer un repère à l’adresse. Le marqueur est enregistré avec le créneau puis copié dans le lot via RabbitMQ. Les créneaux sans repère conservent le suivi GPS mais ne proposent pas le calcul routier.
+- **Livreur** — Après préparation des sacs, démarrer la collecte réelle puis « Partager la position ». Garder la fiche du lot au premier plan. Le flux demande une précision élevée et un déplacement de 10 m, avec au moins quatre secondes entre envois. La fermeture de la fiche interrompt le flux. La dernière position reste visible au client pendant la tournée et à l’arrivée jusqu’à sa remise.
+- **Suivi client** — Ouvrir « Suivre mon panier ». La consultation se renouvelle toutes les deux secondes. Le marqueur bleu indique le livreur, la maison le point de remise et la ligne verte les relevés GPS. Déplacer la carte suspend le centrage automatique. Le bouton de recentrage le réactive. Après 30 secondes sans mesure, le relevé GPS est signalé comme ancien pendant le trajet.
+- **Itinéraire** — Sur autorisation, OSRM reçoit le départ et la destination. La ligne bleue représente une estimation routière en voiture au moment de la demande. Recalcul manuel, sans trafic. La simulation est indépendante du tracé routier. Le repère de démonstration correspond au quartier de Tabriquet, sans garantir une adresse réelle.
+- **Services externes** — Le chargement des tuiles OpenStreetMap communique la zone affichée au serveur cartographique. Les services publics sont destinés ici à une démonstration à faible trafic. Pour un déploiement, prévoir des fournisseurs adaptés, des quotas globaux et une politique de confidentialité. Vérifier les permissions sur appareil physique et utiliser HTTPS hors localhost.
+
+### Démonstration Carrefour → gare de Salé-Tabriquet
+
+Le fichier [carrefour-tabriquet.kml](backend/src/main/resources/routes/carrefour-tabriquet.kml)
+contient un tracé OSRM basé sur OpenStreetMap. Le point de remise correspond à une
+maison fictive représentée au bord de la route près de la gare. Le script
+`python3 scripts/demo.py` prépare un créneau à ce point. Après confirmation
+des trois paniers, marquez les sacs prêts depuis le compte épicier, puis
+choisissez « Démarrer la simulation » depuis le compte livreur. Chaque tick
+de trois secondes fait progresser la moto le long du KML. Le suivi client
+distingue le tracé prévu et les points parcourus.
+
+Pour accéder au serveur depuis un iPhone sur le même Wi-Fi, démarrez la
+pile Compose avec la configuration réseau locale suivante sur le Mac.
+
+```sh
+JM3A_WIFI_IP="$(ipconfig getifaddr en0)" \
+  docker compose -f compose.yaml -f compose.phone.yaml up -d --wait
+```
+
+Utilisez `http://<nom-local-du-mac>.local:8092` pour `JM3A_API`. La commande
+`scutil --get LocalHostName` indique le nom local du Mac. Si le nom ne résout
+pas depuis l’iPhone, utilisez l’adresse IP du Mac. Une adresse IP configurée
+à la compilation doit être actualisée si le routeur la change.
+
+Pour une soutenance, ouvrez **Quartier → Simulation de livraison** avec un
+compte client de démonstration. Le mode Présentation rejoue le trajet sans
+accès au GPS et permet d’accélérer l’arrivée, de saisir les trois codes de
+remise fictifs et de recommencer.
