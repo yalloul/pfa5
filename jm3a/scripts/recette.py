@@ -95,7 +95,7 @@ def main():
 
     def publish(label, minimum=3, capacity=3, cutoff=30):
         offer=as_user("epicier", "/api/orders/manage/slots", {
-            "point": label, "closeInMinutes": cutoff, "handoffInMinutes": cutoff+30,
+            "point": label, "dropLat":34.055,"dropLon":-6.789, "closeInMinutes": cutoff, "handoffInMinutes": cutoff+30,
             "minimum": minimum, "capacity": capacity, "tripFee": 1500,
         })
         sid=offer["id"]
@@ -146,6 +146,7 @@ def main():
     bid = batch["id"]
     assert len([b for b in as_user("admin", "/api/delivery/batches") if b["slot_id"] == sid]) == 1
     assert sum(next(o["final_fee"] for o in as_user(u, "/api/orders/mine") if o["id"] == h["id"]) for u,h in orders.items()) == 1500
+    assert batch["drop_lat"]==34.055 and batch["drop_lon"]==-6.789
     assert batch["courier_name"]=="Ilyas" and batch["state"]=="ASSIGNED" and batch["trip_fee"]==1500
     courier_id=batch["courier_id"]
     assert all(b["id"]!=bid for b in as_user("sara","/api/delivery/batches"))
@@ -174,6 +175,24 @@ def main():
         as_user("livreur", f"/api/delivery/batches/{bid}/handoffs/{o}/absent", {"reason": "Absent pendant la recette"})
     assert as_user("admin", f"/api/delivery/batches/{bid}")["state"] == "FINISHED"
     wait_for(lambda: any(o["id"] == oid and o["status"] == "DELIVERED" for o in as_user("nadia", "/api/orders/mine")))
+    feedback = f"/api/orders/mine/{oid}/feedback"
+    impact = "/api/orders/manage/impact"
+    expect(403, lambda: as_user("nadia", impact))
+    expect(409, lambda: as_user("nadia", f"/api/orders/mine/{oid}/withdraw", post=True))
+    expect(400, lambda: as_user("nadia", feedback, {"stars": 6}))
+    response = {"stars": 5, "spontaneous": True}
+    expect(409, lambda: as_user("salma", feedback, response))
+    before_review = as_user("epicier", impact)
+    other = as_user("marketsale", impact)
+    as_user("nadia", feedback, response)
+    expect(409, lambda: as_user("nadia", feedback, response))
+    after = as_user("epicier", impact)
+    assert after["spontaneous"] == before_review["spontaneous"] + 1
+    assert after["spontaneous_sales"] == before_review["spontaneous_sales"] + orders["nadia"]["subtotal"]
+    assert as_user("marketsale", impact) == other
+    finished = next(b for b in as_user("livreur", "/api/delivery/batches") if b["id"] == bid)
+    assert finished["elapsed_seconds"] >= 0 and finished["collected_cash"] == track["due"]
+    print("OK · avis unique, bilan par commerce, durée et espèces")
     notice = wait_for(lambda: next((n for n in as_user("nadia", "/api/notifications/inbox") if n["order_id"] == oid and n["title"] == "Panier remis"), None))
     as_user("nadia", f"/api/notifications/inbox/{notice['id']}/read", post=True)
     assert next(n for n in as_user("nadia", "/api/notifications/inbox") if n["id"] == notice["id"])["read_at"]
@@ -182,6 +201,12 @@ def main():
 
     sid = publish("Recette · Seuil non atteint")["id"]
     before = next(p["remaining"] for p in request("/api/catalog/products") if p["id"] == "pain")
+    o = as_user("nadia", f"/api/orders/checkout/{sid}", checkout_data())
+    withdraw = f"/api/orders/mine/{o['id']}/withdraw"
+    expect(404, lambda: as_user("salma", withdraw, post=True))
+    as_user("nadia", withdraw, post=True)
+    expect(409, lambda: as_user("nadia", withdraw, post=True))
+    wait_for(lambda: next(p["remaining"] for p in request("/api/catalog/products") if p["id"] == "pain") == before)
     o = as_user("nadia", f"/api/orders/checkout/{sid}", checkout_data())
     assert close(sid)["status"] == "CANCELLED"
     assert any(x["id"] == o["id"] and x["status"] == "CANCELLED" for x in as_user("nadia", "/api/orders/mine"))
@@ -206,6 +231,10 @@ def main():
     as_user("admin", f"/api/delivery/batches/{bid}/assign", {"courier": courier_id, "reason": "Recette GPS"})
     as_user("epicier", f"/api/delivery/batches/{bid}/ready", post=True)
     as_user("livreur", f"/api/delivery/batches/{bid}/collect", {"simulation": False})
+    position_path = f"/api/delivery/batches/{bid}/position"
+    for invalid in ({"longitude": 0}, {"latitude": 91, "longitude": 1}, {"latitude": 1,"longitude":-181}):
+        expect(400, lambda: as_user("livreur", position_path, invalid))
+    expect(403,lambda:as_user("nadia",position_path,{"latitude":34,"longitude":-6}))
     as_user("livreur", f"/api/delivery/batches/{bid}/position", {"latitude": 33.5907, "longitude": -7.6332})
     as_user("livreur", f"/api/delivery/batches/{bid}/position", {"latitude": 33.5888, "longitude": -7.6293})
     winners = [u for u, status in zip(("nadia", "youssef", "salma"), statuses) if status == 200]
@@ -214,11 +243,15 @@ def main():
         order = next(o for o in as_user(user, "/api/orders/mine") if o["slot_id"] == sid)
         gps_orders.append(order["id"])
         snapshot = as_user(user, f"/api/delivery/track/{order['id']}")
+        assert snapshot["position_at"] and snapshot["drop_lat"] == 34.055
         assert not snapshot["simulated"] and snapshot["latitude"] == 33.5888 and len(snapshot["trace"]) == 2
     as_user("livreur", f"/api/delivery/batches/{bid}/arrive", post=True)
     for order in gps_orders:
         as_user("livreur", f"/api/delivery/batches/{bid}/handoffs/{order}/absent", {"reason": "Fin de recette GPS"})
     assert as_user("admin", f"/api/delivery/batches/{bid}")["state"] == "FINISHED"
+    for user, order_id in zip(winners, gps_orders):
+        closed = as_user(user, f"/api/delivery/track/{order_id}")
+        assert closed["latitude"] is None and closed["longitude"] is None and "trace" not in closed
     print("OK · positions GPS via API, historique des points et état de fin")
 
 

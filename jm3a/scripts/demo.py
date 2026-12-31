@@ -15,12 +15,12 @@ def main():
         products=wait_for(lambda: api(merchant,"catalog/manage"))
         print(products[0]["merchant_name"], len(products), "produits")
     upcoming=wait_for(lambda: {"rows":api("epicier","orders/manage/slots")})["rows"]
-    point="Entrée de la résidence Amal · Tabriquet, Salé"
+    point="Maison de démonstration · près de la gare de Salé-Tabriquet"
     slot=next((s for s in upcoming if s["point"]==point and s["status"] in ("OFFERED","OPEN")), None)
     if slot is None:
         date=(datetime.now(ZoneInfo("Africa/Casablanca"))+timedelta(days=7)).replace(hour=18, minute=0,second=0,microsecond=0)
         slot=api("epicier","orders/manage/slots",data={"handoffAt":date.astimezone(timezone.utc).isoformat(),
-            "point":point, "minimum":3,"capacity":3,"tripFee":1500})
+            "point":point,"dropLat":34.052339,"dropLon":-6.803708, "minimum":3,"capacity":3,"tripFee":1500})
     sid=slot["id"]
     if slot["status"]=="OFFERED":
         for rider in ("livreur","sara"):

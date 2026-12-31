@@ -36,7 +36,12 @@ class Delivery {
 
     record Assign(String courier,String reason) {}
     record Start(boolean simulation) {}
-    record Position(double latitude,double longitude) {}
+    record Position(Double latitude,Double longitude) {}
+
+    static void validateCoordinates(Double lat,Double lon) {
+        if(lat==null || lon==null || !Double.isFinite(lat) || !Double.isFinite(lon) ||
+           Math.abs(lat)>90 || Math.abs(lon)>180) throw Errors.bad("Position invalide.");
+    }
     record Proof(String code,int received) {}
     record Absent(String reason) {}
     record Progress(int percent) {}
@@ -46,10 +51,10 @@ class Delivery {
         bus.handle(message,event -> {
             String batch=UUID.randomUUID().toString();
             int inserted=db.update("""
-                insert into delivery_batch(id,slot_id,merchant,owner_id,point,handoff_at,state,courier_id,trip_fee)
-                values(?,?,?,?,?, ?,case when cast(? as text) is null then 'WAITING' else 'ASSIGNED' end,?,?) on conflict(slot_id) do nothing
+                insert into delivery_batch(id,slot_id,merchant,owner_id,point,handoff_at,state,courier_id,trip_fee,drop_lat,drop_lon)
+                values(?,?,?,?,?, ?,case when cast(? as text) is null then 'WAITING' else 'ASSIGNED' end,?,?,?,?) on conflict(slot_id) do nothing
                 """,batch,event.field("slot"),event.field("merchant"),event.field("owner"),event.field("point"),
-                Timestamp.from(Instant.parse(event.field("handoff"))),event.field("courier"),event.field("courier"),event.payload().get("tripFee"));
+                Timestamp.from(Instant.parse(event.field("handoff"))),event.field("courier"),event.field("courier"),event.payload().get("tripFee"),event.payload().get("dropLat"),event.payload().get("dropLon"));
             if(inserted==0) return;
             if(event.field("courier")!=null) {
                 audit(event.field("courier"),"ASSIGN",batch,"Créneau accepté avant ouverture");
@@ -69,6 +74,8 @@ class Delivery {
         String actor=Security.require(auth,"ADMIN","MERCHANT","COURIER");
         return db.queryForList("""
             select b.*, c.name courier_name,
+            floor(extract(epoch from (b.finished_at-b.collected_at)))::bigint elapsed_seconds,
+            (select coalesce(sum(received),0) from handoff h where h.batch_id=b.id) collected_cash,
             (select count(*) from handoff h where h.batch_id=b.id) bags,
             (select count(*) from handoff h where h.batch_id=b.id and h.state='DELIVERED') delivered
             from delivery_batch b left join courier c on b.courier_id=c.id
@@ -104,7 +111,7 @@ class Delivery {
     Map<String,Object> track(Authentication auth,@PathVariable String orderId) {
         String customer=Security.require(auth,"CUSTOMER");
         var result=Orders.first(db.queryForList("""
-            select b.id,b.point,b.merchant,b.state,b.prepared,b.handoff_at,b.simulated,b.arrived_at,
+            select b.id,b.drop_lat,b.drop_lon,b.point,b.merchant,b.state,b.prepared,b.handoff_at,b.simulated,b.arrived_at,
               case when b.state in ('EN_ROUTE','ARRIVED') and h.state='PENDING' then b.latitude end latitude,
               case when b.state in ('EN_ROUTE','ARRIVED') and h.state='PENDING' then b.longitude end longitude,
               b.route_progress,b.updated_at,c.name courier_name,h.state order_state,h.due,h.received
@@ -119,12 +126,19 @@ class Delivery {
     }
 
     private void attachTrace(Map<String,Object> result) {
-        if (!"EN_ROUTE".equals(result.get("state")) || Boolean.TRUE.equals(result.get("simulated")) ||
+        boolean simulated = Boolean.TRUE.equals(result.get("simulated"));
+        if (demo && DemoRoute.matches(result) &&
+            ("ASSIGNED".equals(result.get("state")) ||
+                (simulated && result.get("latitude") != null))) {
+            result.put("planned_route", DemoRoute.trace());
+        }
+        if (!"EN_ROUTE".equals(result.get("state")) ||
             !result.containsKey("latitude") || result.get("latitude")==null) return;
+        result.put("position_at",db.queryForObject("select max(created_at) from movement where batch_id=?",Timestamp.class,result.get("id")));
         result.put("trace",db.queryForList("""
             select point_lat,point_lon from (select id, point_lat,point_lon from movement
-            where batch_id=? and not simulated order by id desc limit 60) recent order by id
-            """,result.get("id")));
+            where batch_id=? and simulated=? order by id desc limit 60) recent order by id
+            """,result.get("id"),simulated));
     }
 
     @Scheduled(fixedDelay=3_600_000)
@@ -169,8 +183,8 @@ class Delivery {
             var b=ownedBatch(actor,id);
             Business.transition((String)b.get("state"),"ASSIGNED");
             if(!Boolean.TRUE.equals(b.get("prepared"))) throw Errors.conflict("Le commerçant doit marquer les sacs prêts.");
-            db.update("update delivery_batch set state='EN_ROUTE',simulated=?,updated_at=now() where id=?",request.simulation(),id);
-            if(request.simulation()) updatePosition(id,0,33.5907,-7.6332,true);
+            db.update("update delivery_batch set state='EN_ROUTE',collected_at=now(),simulated=?,updated_at=now() where id=?",request.simulation(),id);
+            if(request.simulation()) advance(b,0);
             audit(actor,"COLLECT",id,request.simulation()?"Simulation activée":"Collecte validée");
             broadcast(id,"EN_ROUTE","Votre livraison est en route","Suivez le trajet depuis votre commande.");
         });
@@ -179,8 +193,7 @@ class Delivery {
     @PostMapping("/batches/{id}/position")
     void position(Authentication auth,@PathVariable String id,@RequestBody Position p) {
         String actor=Security.require(auth,"COURIER");
-        if(!Double.isFinite(p.latitude()) || !Double.isFinite(p.longitude()) || Math.abs(p.latitude())>90 || Math.abs(p.longitude())>180)
-            throw Errors.bad("Position invalide.");
+        validateCoordinates(p.latitude(),p.longitude());
         tx.executeWithoutResult(s -> {
             var b=ownedBatch(actor,id);
             Business.transition((String)b.get("state"),"EN_ROUTE");
@@ -208,14 +221,22 @@ class Delivery {
         var ids=db.queryForList("select id from delivery_batch where simulated and state='EN_ROUTE' limit 50",String.class);
         for(String id:ids) tx.executeWithoutResult(s -> {
             var batch=find(id,true);
-            if("EN_ROUTE".equals(batch.get("state"))) advance(batch,Math.min(100,(int)batch.get("route_progress")+5));
+            if("EN_ROUTE".equals(batch.get("state"))) advance(batch,Math.min(100,(int)batch.get("route_progress")+(DemoRoute.matches(batch)?1:5)));
         });
     }
 
     private void advance(Map<String,Object> batch,int percent) {
         String id=(String)batch.get("id");
+        if (DemoRoute.matches(batch)) {
+            var position = DemoRoute.position(percent);
+            updatePosition(id,percent,position[0],position[1],true);
+            if(percent==100) arrive(id,"simulation");
+            return;
+        }
         double t=percent/100.0;
-        updatePosition(id,percent,33.5907-.0044*t,-7.6332+.0086*t,true);
+        double lat=batch.get("drop_lat") instanceof Number n?n.doubleValue():34.055;
+        double lon=batch.get("drop_lon") instanceof Number n?n.doubleValue():-6.789;
+        updatePosition(id,percent,lat-.006*(1-t),lon-.009*(1-t),true);
         if(percent==100) arrive(id,"simulation");
     }
 
@@ -334,7 +355,7 @@ class Delivery {
             state.equals("DELIVERED")?"Panier remis":"Remise manquée",
             state.equals("DELIVERED")?"Votre paiement a été enregistré.":reason);
         if(db.queryForObject("select count(*) from handoff where batch_id=? and state='PENDING'",Integer.class,id)==0)
-            db.update("update delivery_batch set state='FINISHED',updated_at=now() where id=?",id);
+            db.update("update delivery_batch set state='FINISHED',finished_at=now(),updated_at=now() where id=?",id);
     }
 
     private void broadcast(String batch,String state,String title,String body) {

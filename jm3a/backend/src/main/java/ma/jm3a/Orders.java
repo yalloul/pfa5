@@ -37,12 +37,12 @@ class Orders {
             .defaultHeader("X-Jm3a-Service",token).requestFactory(requestFactory).build();
     }
 
-    record SlotRequest(String point,int closeInMinutes,int handoffInMinutes,int minimum,int capacity,int tripFee,String handoffAt) {}
+    record SlotRequest(String point,int closeInMinutes,int handoffInMinutes,int minimum,int capacity,int tripFee,String handoffAt,Double dropLat,Double dropLon) {}
     record Checkout(String requestKey,List<Catalog.Item> items) {}
     record Intervention(String reason) {}
 
     private static final String SLOT_VIEW="""
-        select s.id,s.merchant_id,s.merchant_name,s.zone,s.point,s.closes_at,s.handoff_at,
+        select s.id,s.drop_lat,s.drop_lon,s.merchant_id,s.merchant_name,s.zone,s.point,s.closes_at,s.handoff_at,
         s.minimum,s.capacity,s.trip_fee,s.status,(select display_name from audience where account=s.courier_id) courier_name,(s.trip_fee+s.minimum-1)/s.minimum max_fee,
         (select count(*) from basket b where b.slot_id=s.id and b.status in ('CONFIRMED','EN_ROUTE','ARRIVED','DELIVERED','ABSENT')) joined
         from slot s
@@ -122,14 +122,15 @@ class Orders {
             r.minimum()<2 || r.capacity()!=r.minimum() || r.capacity()>80 || r.tripFee()<=0 || r.tripFee()>20_000 || r.tripFee()%r.capacity()!=0)
             throw Errors.bad("Choisissez une remise dans les 8 jours, un nombre fixe et un tarif divisible en centimes.");
         Timestamp closes=Timestamp.from(cutoff), delivery=Timestamp.from(handoff);
+        if(r.dropLat()!=null || r.dropLon()!=null) Delivery.validateCoordinates(r.dropLat(),r.dropLon());
         var owner=merchant(user);
         String id=UUID.randomUUID().toString();
         return tx.execute(s -> {
             db.update("""
-                insert into slot(id,merchant_id,owner_id,merchant_name,zone,point,closes_at,handoff_at,minimum,capacity,trip_fee,status)
-                values(?,?,?,?,?,?,?,?,?,?,?,'OFFERED')
+                insert into slot(id,merchant_id,owner_id,merchant_name,zone,point,closes_at,handoff_at,minimum,capacity,trip_fee,drop_lat,drop_lon,status)
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?,'OFFERED')
                 """,id,owner.get("id"),user,owner.get("name"),owner.get("zone"),point,closes,delivery,
-                r.minimum(),r.capacity(),r.tripFee());
+                r.minimum(),r.capacity(),r.tripFee(),r.dropLat(),r.dropLon());
             audit(user,"PUBLISH",id,"Proposition aux livreurs");
             invite("COURIER",id,"Nouvelle course · "+owner.get("name"),point+" · Voir le tarif et accepter",(String)owner.get("zone"));
             return slot(id);
@@ -243,6 +244,51 @@ class Orders {
         return baskets("where b.customer=? order by b.created_at desc limit 70",user);
     }
 
+    @PostMapping("/mine/{id}/withdraw")
+    void withdraw(Authentication auth,@PathVariable String id) {
+        String user=Security.require(auth,"CUSTOMER");
+        tx.executeWithoutResult(t -> {
+            var row=first(db.queryForList("select slot_id from basket where id=? and customer=?",id,user),"Panier introuvable.");
+            var slot=lockedSlot((String)row.get("slot_id"));
+            if(!open(slot) || db.update("update basket set status='CANCELLED' where id=? and customer=? and status='CONFIRMED'",id,user)!=1)
+                throw Errors.conflict("Annulation impossible. Actualisez vos paniers.");
+            bus.publish("stock.release",Map.of("order",id));
+            bus.notice(user,"Panier annulé","Votre place a été libérée.",id);
+            audit(user,"WITHDRAW",id,"Annulation avant clôture");
+        });
+    }
+
+    record Feedback(int stars,Boolean spontaneous) {}
+
+    @PostMapping("/mine/{id}/feedback")
+    void feedback(Authentication auth,@PathVariable String id,@RequestBody Feedback response) {
+        String user=Security.require(auth,"CUSTOMER");
+        if(response.stars()<1 || response.stars()>5) throw Errors.bad("Note attendue entre 1 et 5.");
+        if(db.update("""
+            insert into feedback(basket_id,stars,spontaneous)
+            select id,?,? from basket where id=? and customer=? and status='DELIVERED'
+            on conflict do nothing
+            """,response.stars(),response.spontaneous(),id,user)!=1)
+            throw Errors.conflict("Avis déjà envoyé ou panier non livré à ce compte.");
+    }
+
+    @GetMapping("/manage/impact")
+    Map<String,Object> impact(Authentication auth) {
+        String actor=Security.require(auth,"MERCHANT","ADMIN");
+        return db.queryForMap("""
+            with scope as (select * from slot where ? or owner_id=?)
+            select (select count(*) from scope where status='VALIDATED') validated,
+                   (select count(*) from scope where status='CANCELLED') cancelled,
+                   count(*) delivered, coalesce(sum(b.subtotal),0) sales,
+                   coalesce(sum(b.final_fee),0) fees,
+                   count(f.stars) reviews, round(avg(f.stars),1) rating,
+                   count(f.spontaneous) answers, count(*) filter(where f.spontaneous) spontaneous,
+                   coalesce(sum(b.subtotal) filter(where f.spontaneous),0) spontaneous_sales
+            from basket b join scope s on b.slot_id=s.id left join feedback f on b.id=f.basket_id
+            where b.status='DELIVERED'
+            """,Security.is(auth,"ADMIN"),actor);
+    }
+
     @GetMapping("/manage/slots/{id}/baskets")
     List<Map<String,Object>> preparation(Authentication auth,@PathVariable String id) {
         Security.require(auth,"MERCHANT","ADMIN");
@@ -258,7 +304,9 @@ class Orders {
     private List<Map<String,Object>> baskets(String where,Object arg) {
         var result=db.queryForList("""
             select b.id,b.slot_id,b.status,b.subtotal,b.max_fee,b.final_fee,b.customer_name,b.items::text,
-            s.point,s.merchant_name,s.handoff_at,s.status slot_status
+            s.point,s.merchant_name,s.handoff_at,s.status slot_status,
+            exists(select 1 from feedback f where f.basket_id=b.id) reviewed,
+            (s.status='OPEN' and s.closes_at>now() and b.status='CONFIRMED') can_withdraw
             from basket b join slot s on s.id=b.slot_id
             """+" "+where,arg);
         for(var row:result) row.put("items",Json.value(json,(String)row.get("items")));
@@ -335,6 +383,10 @@ class Orders {
         }
         var payload=new HashMap<String,Object>();
         if(slot.get("courier_id")!=null) payload.put("courier",slot.get("courier_id"));
+        if(slot.get("drop_lat")!=null) {
+            payload.put("dropLat",slot.get("drop_lat"));
+            payload.put("dropLon",slot.get("drop_lon"));
+        }
         payload.put("tripFee",slot.get("trip_fee"));
         payload.putAll(Map.of("slot",id,"merchant",slot.get("merchant_name"),"owner",slot.get("owner_id"),
             "point",slot.get("point"),"orders",orders,"handoff",((Timestamp)slot.get("handoff_at")).toInstant().toString()));

@@ -5,6 +5,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BusinessTest {
+    @Test void validatesGps() {
+        assertDoesNotThrow(() -> Delivery.validateCoordinates(34.048,-6.813));
+        assertDoesNotThrow(() -> Delivery.validateCoordinates(-90.0,180.0));
+        for(Double lat:new Double[]{null,91.0,-91.0,Double.NaN,Double.POSITIVE_INFINITY})
+            assertThrows(RuntimeException.class,()->Delivery.validateCoordinates(lat,0.0));
+        for(Double lon:new Double[]{null,181.0,-181.0,Double.NaN,Double.NEGATIVE_INFINITY})
+            assertThrows(RuntimeException.class,()->Delivery.validateCoordinates(0.0,lon));
+    }
+
     @Test void splitsExactlyAndDeterministically() {
         assertEquals(Business.split(1501,List.of("c","b","a")),Business.split(1501,List.of("a","c","b")));
         var amounts = Business.split(1501,List.of("c","b","a"));
