@@ -12,6 +12,16 @@ async function textVisible(page, expected) {
   await page.waitForFunction(text => document.body.innerText.includes(text), expected, {timeout: 25_000});
 }
 
+async function enterCredentials(page, user) {
+  for (const [name, value] of [['Identifiant', user], ['Mot de passe', password]]) {
+    const field = page.getByRole('textbox', {name});
+    await field.click();
+    await page.waitForTimeout(350); // Flutter transitions from semantics to native editing.
+    await field.fill(value);
+    await page.waitForTimeout(300);
+  }
+}
+
 async function chromeRecipe() {
   const browser = await chromium.launch({headless: true, channel: process.env.JM3A_BROWSER_CHANNEL || undefined,
     args: ['--use-angle=swiftshader']});
@@ -19,14 +29,20 @@ async function chromeRecipe() {
     const phone = await browser.newContext({
       viewport: {width: 405, height: 875}, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
     });
+    await phone.grantPermissions(['geolocation'], {origin});
+    await phone.setGeolocation({latitude:34.055,longitude:-6.789,accuracy:10});
+    await phone.route('https://nominatim.openstreetmap.org/**', route =>
+      route.fulfill({json:{address:{suburb:'Tabriquet test'}}, headers:{'access-control-allow-origin':'*'}}));
     const client = await phone.newPage();
     await client.goto(origin);
     await textVisible(client, 'Se connecter');
     assert.doesNotMatch(await client.locator('body').ariaSnapshot(), /Comptes de démonstration|Nadia/);
-    await client.getByRole('textbox').first().fill('nadia');
-    await client.locator('input[type=password]').first().fill(password);
+    await enterCredentials(client, 'nadia');
     await client.getByRole('button',{name:'Se connecter'}).click();
     await textVisible(client, 'Les prochains départs');
+    await client.getByText(/Détecter mon quartier/).first().click();
+    await client.getByRole('button', {name:'Localiser',exact:true}).click();
+    await client.getByRole('button', {name: /Tabriquet test/}).waitFor({timeout: 10000});
     await client.getByRole('button', {name: 'Voir le créneau'}).first().click();
     await client.getByRole('button', {name: 'Partager le créneau'}).waitFor({timeout: 25_000});
     const details = await client.locator('body').ariaSnapshot();
@@ -36,8 +52,7 @@ async function chromeRecipe() {
     const admin = await desktop.newPage();
     await admin.goto(origin + '/admin');
     await textVisible(admin, 'Se connecter');
-    await admin.getByRole('textbox').first().fill('admin');
-    await admin.locator('input[type=password]').first().fill(password);
+    await enterCredentials(admin, 'admin');
     await admin.getByRole('button',{name:'Se connecter'}).click();
     await admin.getByRole('button', {name: 'Commerces'}).waitFor({timeout: 25_000});
     assert.equal(new URL(admin.url()).searchParams.has('code'), false);
