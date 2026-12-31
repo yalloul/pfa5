@@ -6,12 +6,16 @@ import 'package:geolocator/geolocator.dart';
 
 import 'api.dart';
 import 'design.dart';
+import 'geo.dart';
+
+import 'package:latlong2/latlong.dart';
 
 class MerchantBoard extends StatelessWidget {
   const MerchantBoard({super.key, required this.api});
   final Api api;
   @override
   Widget build(BuildContext context) => DataFeed(
+    header: ImpactButton(api: api),
     title: api.role == 'ADMIN' ? 'Tous les créneaux' : 'Mes créneaux',
     subtitle: 'Publiez les départs et préparez les paniers par lot.',
     load: () => api.list('/api/orders/manage/slots'),
@@ -118,6 +122,7 @@ class PublishSlot extends StatefulWidget {
 }
 
 class _PublishSlotState extends State<PublishSlot> {
+  LatLng? drop;
   final point = TextEditingController(text: 'Entrée de la résidence Amal');
   final count = TextEditingController(text: '3');
   final price = TextEditingController(text: '15');
@@ -147,6 +152,8 @@ class _PublishSlotState extends State<PublishSlot> {
     try {
       await widget.api.post('/api/orders/manage/slots', {
         'point': point.text.trim(),
+        'dropLat': drop?.latitude,
+        'dropLon': drop?.longitude,
         'minimum': n,
         'capacity': n,
         'tripFee': fee,
@@ -183,6 +190,28 @@ class _PublishSlotState extends State<PublishSlot> {
         controller: point,
         onChanged: (_) => setState(() {}),
         decoration: const InputDecoration(labelText: 'Point de remise'),
+      ),
+      OutlinedButton.icon(
+        icon: Icon(
+          drop == null
+              ? Icons.location_on_outlined
+              : Icons.check_circle_outline,
+        ),
+        label: Text(
+          drop == null ? 'Choisir sur la carte' : 'Point choisi · Modifier',
+        ),
+        onPressed: () async {
+          final result = await openSheet<ResidenceSelection>(
+            context,
+            ResidencePicker(name: point.text.trim(), initial: drop),
+          );
+          if (mounted && result != null) {
+            setState(() {
+              drop = result.point;
+              if (result.name.isNotEmpty) point.text = result.name;
+            });
+          }
+        },
       ),
       ListTile(
         contentPadding: EdgeInsets.zero,
@@ -564,6 +593,37 @@ class CourierBoard extends StatelessWidget {
   final bool history;
   @override
   Widget build(BuildContext context) => DataFeed(
+    header: history
+        ? OutlinedButton.icon(
+            icon: const Icon(Icons.timer_outlined),
+            label: const Text('Bilan de mes tournées'),
+            onPressed: () async {
+              try {
+                final jobs = await api.list('/api/delivery/batches');
+                if (!context.mounted) return;
+                showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Mes tournées'),
+                    scrollable: true,
+                    content: Text(courierSummary(jobs)),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Fermer'),
+                      ),
+                    ],
+                  ),
+                );
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text('$e')));
+                }
+              }
+            },
+          )
+        : null,
     title: history ? 'Historique des tournées' : 'Mes tournées',
     subtitle: history
         ? 'Vos livraisons terminées.'
@@ -652,6 +712,8 @@ class _AdminBoardState extends State<AdminBoard> {
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ImpactButton(api: widget.api),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: () => openSheet(context, MerchantBoard(api: widget.api)),
             icon: const Icon(Icons.calendar_month),
@@ -855,9 +917,15 @@ class BatchTile extends StatelessWidget {
           children: [
             Tag('${item['bags']} sac(s)', icon: Icons.shopping_bag_outlined),
             if (item['trip_fee'] != null)
-              Tag(cash(item['trip_fee']), color: lime),
+              Tag("Tarif · ${cash(item['trip_fee'])}", color: lime),
             if (item['courier_name'] != null)
               Tag(textValue(item['courier_name']), icon: Icons.directions_bike),
+            if (item['elapsed_seconds'] != null)
+              Tag(
+                "${integer(item['elapsed_seconds']) ~/ 60} min ${integer(item['elapsed_seconds']) % 60} s · ${item['simulated'] == true ? 'Simulation' : 'Collecte → fin'}",
+              ),
+            if (item['state'] == 'FINISHED')
+              Tag("Encaissé · ${cash(item['collected_cash'])}"),
             if (item['prepared'] == true)
               const Tag('Prêt', color: lime, icon: Icons.check),
           ],
@@ -1101,14 +1169,12 @@ class _BatchDetailsState extends State<BatchDetails> {
             ),
 
           const SizedBox(height: 10),
-          if (b['simulated'] == true || b['latitude'] != null)
-            RouteVisual(
-              progress: integer(b['route_progress']),
-              simulated: b['simulated'] == true,
-              latitude: b['latitude'] as num?,
-              longitude: b['longitude'] as num?,
-              trace: gpsTrace(b['trace']),
-            ),
+          if (b['latitude'] != null ||
+              b['drop_lat'] != null ||
+              (demoMode &&
+                  b['point'] ==
+                      'Entrée de la résidence Amal · Tabriquet, Salé'))
+            DeliveryMap(data: b),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -1387,4 +1453,117 @@ Future<String?> askText(
       ],
     ),
   );
+}
+
+class ImpactButton extends StatelessWidget {
+  const ImpactButton({super.key, required this.api});
+  final Api api;
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    icon: const Icon(Icons.insights),
+    label: const Text('Bilan des commandes'),
+    onPressed: () {
+      final result = api.get('/api/orders/manage/impact');
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            api.role == 'ADMIN' ? 'Tous les commerces' : 'Mon commerce',
+          ),
+          content: FutureBuilder<Data>(
+            future: result,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Text('${snapshot.error}');
+              final d = snapshot.data;
+              if (d == null) return const LinearProgressIndicator();
+              final n = integer(d['answers']);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Depuis le début · Démonstrations incluses',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Panel(
+                    color: lime,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Ventes de produits livrés'),
+                        Text(
+                          cash(d['sales']),
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        Text("${d['delivered']} paniers remis"),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text("Frais des paniers remis · ${cash(d['fees'])}"),
+                  Text("Créneaux validés · ${d['validated']}"),
+                  Text("Créneaux annulés · ${d['cancelled']}"),
+                  const Divider(height: 28),
+                  Text(
+                    "Achats imprévus",
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  Text(
+                    n == 0
+                        ? 'Aucune réponse pour le moment.'
+                        : "${d['spontaneous']} sur $n réponses · ${cash(d['spontaneous_sales'])} de produits",
+                  ),
+                  if (n > 0)
+                    LinearProgressIndicator(
+                      value: integer(d['spontaneous']) / n,
+                    ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Déclarations volontaires après livraison. Ces réponses ne prouvent pas un gain de ventes.',
+                  ),
+                  const Divider(height: 28),
+                  Text(
+                    d['rating'] == null
+                        ? 'Aucun avis'
+                        : "★ ${d['rating']} / 5 · ${d['reviews']} avis",
+                  ),
+                ],
+              );
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Fermer'),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+String courierSummary(List<Data> jobs) {
+  final done = jobs.where((j) => j['state'] == 'FINISHED');
+  final eligible = done.where(
+    (j) =>
+        j['simulated'] == false &&
+        j['elapsed_seconds'] != null &&
+        j['trip_fee'] != null &&
+        integer(j['bags']) > 0 &&
+        j['bags'] == j['delivered'],
+  );
+  int sum(String key) => eligible.fold<int>(0, (n, j) => n + integer(j[key]));
+  final seconds = sum('elapsed_seconds');
+  return '''Sur les ${jobs.length} dernières tournées, ${done.length} terminées.
+
+${eligible.length} tournées chronométrées hors simulation, avec tous les paniers remis et un tarif connu.
+
+Paniers remis · ${sum('delivered')}
+Tarifs cumulés · ${cash(sum('trip_fee'))}
+Collecte → fin · ${seconds ~/ 60} min ${seconds % 60} s
+
+Ces tarifs ne représentent pas un bénéfice net. Le temps avant collecte et les dépenses ne sont pas mesurés.''';
 }

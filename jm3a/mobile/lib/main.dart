@@ -143,27 +143,7 @@ class _LoginState extends State<Login> {
                   borderRadius: BorderRadius.circular(29),
                   child: Stack(
                     children: [
-                      Positioned.fill(
-                        child: Image.asset(
-                          'assets/quartier.jpg',
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomLeft,
-                              end: Alignment.topRight,
-                              colors: [
-                                ink.withValues(alpha: .92),
-                                Colors.transparent,
-                              ],
-                              stops: const [.05, .69],
-                            ),
-                          ),
-                        ),
-                      ),
+                      const Positioned.fill(child: NeighborhoodArtwork()),
                       Positioned(
                         bottom: 24,
                         left: 24,
@@ -178,7 +158,7 @@ class _LoginState extends State<Login> {
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              'Chacun son panier.\nUn seul trajet.',
+                              'Livraisons groupées\nà Salé',
                               style: Theme.of(context).textTheme.headlineLarge
                                   ?.copyWith(color: Colors.white),
                             ),
@@ -459,8 +439,8 @@ class _HomeState extends State<Home> {
                   child: Row(
                     children: [
                       const Brand(),
-                      const Spacer(),
                       if (wide) ...[
+                        const Spacer(),
                         Text(
                           widget.api.name,
                           style: Theme.of(context).textTheme.titleMedium,
@@ -474,15 +454,19 @@ class _HomeState extends State<Home> {
                           'ADMIN' => 'Administration',
                           _ => 'Habitant',
                         }, color: mist),
-                      if (!wide)
-                        Flexible(
-                          flex: 4,
+                      if (!wide) ...[
+                        const SizedBox(width: 12),
+                        Expanded(
                           child: Text(
                             widget.api.name,
+                            textAlign: TextAlign.end,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
+                        const SizedBox(width: 4),
+                      ],
                       IconButton(
                         tooltip: 'Notifications',
                         onPressed: () => setState(() => selected = 2),

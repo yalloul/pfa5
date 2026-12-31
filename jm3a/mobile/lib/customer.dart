@@ -8,6 +8,10 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api.dart';
 import 'design.dart';
+import 'geo.dart';
+import 'presentation.dart';
+
+import 'package:latlong2/latlong.dart';
 
 class Neighborhood extends StatefulWidget {
   const Neighborhood({
@@ -25,6 +29,7 @@ class Neighborhood extends StatefulWidget {
 }
 
 class _NeighborhoodState extends State<Neighborhood> {
+  LatLng? here;
   @override
   void initState() {
     super.initState();
@@ -58,12 +63,42 @@ class _NeighborhoodState extends State<Neighborhood> {
   Widget build(BuildContext context) => DataFeed(
     title: 'Les prochains départs',
     subtitle: 'Choisissez un point de remise et composez votre panier.',
-    header: FeatureHero(name: widget.api.name),
+    header: Column(
+      children: [
+        FeatureHero(name: widget.api.name),
+        if (demoMode)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: FilledButton.icon(
+              icon: const Icon(Icons.delivery_dining),
+              label: const Text('Simulation de livraison'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DeliveryPresentation(),
+                ),
+              ),
+            ),
+          ),
+        Semantics(
+          container: true,
+          child: Locate(changed: (p) => setState(() => here = p)),
+        ),
+      ],
+    ),
     load: () => widget.api.list('/api/orders/slots/list'),
     emptyTitle: 'Aucun créneau ouvert',
     emptyDetail: 'Les départs publiés par l’épicier apparaîtront ici.',
-    row: (context, item, refresh) =>
+    row: (context, item, refresh) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (here != null && destination(item) != null)
+          Tag(
+            distanceLabel(const Distance()(here!, destination(item)!)),
+            icon: Icons.near_me,
+          ),
         SlotTile(slot: item, onOpen: () => openSlot(item)),
+      ],
+    ),
   );
 }
 
@@ -76,29 +111,11 @@ class FeatureHero extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: SizedBox(
-        height: wide ? 284 : 255,
+        height: wide ? 204 : 195,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Image.asset(
-              'assets/quartier.jpg',
-              fit: BoxFit.cover,
-              alignment: const Alignment(.28, .42),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: wide ? Alignment.centerLeft : Alignment.bottomLeft,
-                  end: wide ? Alignment.centerRight : Alignment.topRight,
-                  colors: [
-                    ink.withValues(alpha: .96),
-                    ink.withValues(alpha: .68),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, .4, .87],
-                ),
-              ),
-            ),
+            const NeighborhoodArtwork(),
             Positioned(
               left: 22,
               right: 20,
@@ -119,7 +136,7 @@ class FeatureHero extends StatelessWidget {
                   ),
                   const SizedBox(height: 7),
                   const Text(
-                    'Vos courses du quartier, en livraison groupée.',
+                    'Les prochaines livraisons près de chez toi.',
                     style: TextStyle(color: Colors.white, fontSize: 14),
                   ),
                 ],
@@ -627,11 +644,26 @@ class Baskets extends StatelessWidget {
             'Produits ${cash(item['subtotal'])} · ${item['final_fee'] == null ? 'Livraison fixe ${cash(item['max_fee'])}' : 'Livraison ${cash(item['final_fee'])}'}',
           ),
           const SizedBox(height: 12),
+          if (item['can_withdraw'] == true)
+            TextButton(
+              onPressed: () => basketAction(context, api, item, refresh, true),
+              child: const Text('Annuler mon panier'),
+            ),
+          if (item['status'] == 'DELIVERED')
+            if (item['reviewed'] == true)
+              const Text('Merci pour votre avis !')
+            else
+              FilledButton.icon(
+                onPressed: () =>
+                    basketAction(context, api, item, refresh, false),
+                icon: const Icon(Icons.star_outline),
+                label: const Text('Donner mon avis'),
+              ),
           if (item['status'] != 'CANCELLED' && item['status'] != 'REJECTED')
             OutlinedButton.icon(
               onPressed: () => openSheet(
                 context,
-                Tracking(api: api, id: item['id'] as String),
+                Tracking(api: api, id: item['id'] as String, basket: item),
               ),
               icon: const Icon(Icons.radar, size: 18),
               label: const Text('Suivre mon panier'),
@@ -643,7 +675,8 @@ class Baskets extends StatelessWidget {
 }
 
 class Tracking extends StatefulWidget {
-  const Tracking({super.key, required this.api, required this.id});
+  const Tracking({super.key, required this.api, required this.id, this.basket});
+  final Data? basket;
   final Api api;
   final String id;
   @override
@@ -653,6 +686,7 @@ class Tracking extends StatefulWidget {
 class _TrackingState extends State<Tracking> {
   Timer? timer;
   Data? data;
+  Data? waiting;
   String? error;
   bool busy = false;
   @override
@@ -666,6 +700,27 @@ class _TrackingState extends State<Tracking> {
     if (busy) return;
     busy = true;
     try {
+      final basket = widget.basket;
+      if (data == null && basket != null && basket['slot_status'] == 'OPEN') {
+        final slot = await widget.api.get(
+          '/api/orders/slots/${basket['slot_id']}',
+        );
+        if (!mounted) return;
+        if (slot['status'] == 'OPEN') {
+          setState(() {
+            waiting = {...slot, 'state': 'OPEN'};
+            error = null;
+          });
+          return;
+        }
+        if (slot['status'] == 'CANCELLED') {
+          setState(() {
+            waiting = null;
+            error = 'Créneau annulé.';
+          });
+          return;
+        }
+      }
       final next = await widget.api.get('/api/delivery/track/${widget.id}');
       if (mounted) {
         setState(() {
@@ -708,7 +763,18 @@ class _TrackingState extends State<Tracking> {
             ),
           ],
         ),
-        if (item == null)
+        if (item == null && waiting != null) ...[
+          Text(
+            "${waiting!['merchant_name']} · ${waiting!['joined']} / ${waiting!['capacity']} paniers",
+          ),
+          Text(textValue(waiting!['point'])),
+          const SizedBox(height: 12),
+          DeliveryMap(data: waiting!),
+          const Text(
+            'La position du livreur apparaîtra après validation du groupe, préparation et départ.',
+          ),
+          if (error != null) Text(error!),
+        ] else if (item == null)
           EmptyView(
             'En attente du lot',
             error ?? 'Nous actualisons le suivi.',
@@ -730,14 +796,7 @@ class _TrackingState extends State<Tracking> {
             ],
           ),
           const SizedBox(height: 12),
-          if (item['simulated'] == true || item['latitude'] != null)
-            RouteVisual(
-              progress: integer(item['route_progress']),
-              simulated: item['simulated'] == true,
-              latitude: item['latitude'] as num?,
-              longitude: item['longitude'] as num?,
-              trace: gpsTrace(item['trace']),
-            ),
+          DeliveryMap(data: item),
           const SizedBox(height: 12),
           Panel(
             child: Column(
@@ -780,4 +839,87 @@ class _TrackingState extends State<Tracking> {
       ],
     );
   }
+}
+
+Future<void> basketAction(
+  BuildContext context,
+  Api api,
+  Data item,
+  VoidCallback refresh,
+  bool cancel,
+) async {
+  int stars = 0;
+  bool? spontaneous;
+  final accepted = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, update) => AlertDialog(
+        title: Text(cancel ? 'Annuler ce panier ?' : 'Votre expérience'),
+        scrollable: true,
+        content: cancel
+            ? Text(
+                "Votre place chez ${item['merchant_name']} sera libérée. Les autres paniers restent inchangés.",
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Comment s’est passée la commande ?'),
+                  Wrap(
+                    children: [
+                      for (var i = 1; i <= 5; i++)
+                        IconButton(
+                          tooltip: '$i sur 5',
+                          onPressed: () => update(() => stars = i),
+                          icon: Icon(
+                            i <= stars ? Icons.star : Icons.star_border,
+                            color: ink,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'L’invitation vous a-t-elle décidé à faire un achat imprévu ? (facultatif)',
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final answer in [true, false])
+                        ChoiceChip(
+                          label: Text(answer ? 'Oui' : 'Non'),
+                          selected: spontaneous == answer,
+                          onSelected: (v) =>
+                              update(() => spontaneous = v ? answer : null),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Retour'),
+          ),
+          FilledButton(
+            onPressed: cancel || stars > 0
+                ? () => Navigator.pop(ctx, true)
+                : null,
+            child: Text(cancel ? 'Annuler le panier' : 'Envoyer'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (accepted != true || !context.mounted) return;
+  try {
+    await api.post(
+      "/api/orders/mine/${item['id']}/${cancel ? 'withdraw' : 'feedback'}",
+      cancel ? null : {'stars': stars, 'spontaneous': spontaneous},
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+  if (context.mounted) refresh();
 }

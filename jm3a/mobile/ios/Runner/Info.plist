@@ -5,7 +5,7 @@
 	<key>CFBundleURLTypes</key>
 	<array><dict><key>CFBundleURLSchemes</key><array><string>ma.jm3a.app</string></array></dict></array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Partagez votre position pendant une tournée active.</string>
+	<string>Identifiez votre quartier ou partagez votre position pendant une tournée active.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connectez le prototype Jm3a au serveur de démonstration de votre réseau local.</string>
 	<key>NSAppTransportSecurity</key>

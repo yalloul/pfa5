@@ -43,6 +43,9 @@ dependencies:
   web: ^1.1.2
   crypto: ^3.0.8
   timezone: ^0.11.2
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -66,6 +69,7 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/carrefour-tabriquet.json
     - assets/quartier.jpg
     - assets/produits.png
 

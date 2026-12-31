@@ -2,8 +2,6 @@ import "dart:async";
 
 import "api.dart";
 
-import 'dart:math' as math;
-
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -299,197 +297,6 @@ class _EntranceState extends State<Entrance>
   }
 }
 
-class RouteVisual extends StatelessWidget {
-  const RouteVisual({
-    super.key,
-    required this.progress,
-    required this.simulated,
-    this.latitude,
-    this.longitude,
-    this.trace = const [],
-  });
-  final int progress;
-  final bool simulated;
-  final num? latitude, longitude;
-  final List<(double, double)> trace;
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(21),
-    child: AspectRatio(
-      aspectRatio: 2.15,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween(end: progress / 100),
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 650),
-            builder: (context, value, _) =>
-                CustomPaint(painter: _RoutePaint(value, simulated, trace)),
-          ),
-          Positioned(
-            top: 12,
-            left: 12,
-            child: Tag(
-              simulated
-                  ? 'Simulation · trajet indicatif'
-                  : 'GPS · tracé schématique',
-              icon: Icons.sensors,
-              color: Colors.white,
-            ),
-          ),
-          if (!simulated && latitude != null && longitude != null)
-            Positioned(
-              left: 12,
-              bottom: 10,
-              child: Tag(
-                '${latitude!.toStringAsFixed(5)}, ${longitude!.toStringAsFixed(5)}',
-                icon: Icons.my_location,
-                color: Colors.white,
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _RoutePaint extends CustomPainter {
-  _RoutePaint(this.progress, this.simulated, this.trace);
-  final double progress;
-  final bool simulated;
-  final List<(double, double)> trace;
-  @override
-  void paint(Canvas c, Size s) {
-    c.drawRect(Offset.zero & s, Paint()..color = const Color(0xffe8ede5));
-    final block = Paint()..color = const Color(0xffd8e8d9);
-    for (var x = 0; x < 9; x++) {
-      for (var y = 0; y < 5; y++) {
-        final a = x * s.width / 8 - 15 * y, b = y * s.height / 5;
-        c.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(a + 5, b + 6, s.width / 8 - 12, s.height / 5 - 14),
-            const Radius.circular(5),
-          ),
-          block,
-        );
-      }
-    }
-    final road = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 8
-      ..style = PaintingStyle.stroke;
-    for (var i = 1; i < 5; i++) {
-      final y = i * s.height / 5;
-      c.drawLine(Offset(0, y), Offset(s.width, y), road);
-    }
-    final route = Path()
-      ..moveTo(s.width * .13, s.height * .76)
-      ..lineTo(s.width * .34, s.height * .76)
-      ..quadraticBezierTo(
-        s.width * .41,
-        s.height * .76,
-        s.width * .43,
-        s.height * .60,
-      )
-      ..lineTo(s.width * .48, s.height * .49)
-      ..lineTo(s.width * .65, s.height * .49)
-      ..quadraticBezierTo(
-        s.width * .71,
-        s.height * .49,
-        s.width * .74,
-        s.height * .36,
-      )
-      ..lineTo(s.width * .87, s.height * .36);
-    if (!simulated) {
-      drawGps(c, s);
-      return;
-    }
-    c.drawPath(
-      route,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 9
-        ..strokeCap = StrokeCap.round
-        ..color = Colors.white,
-    );
-    c.drawPath(
-      route,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round
-        ..color = const Color(0xff9caee5),
-    );
-    final metric = route.computeMetrics().first;
-    final distance = metric.length * progress.clamp(0.0, 1.0);
-    c.drawPath(
-      metric.extractPath(0, distance),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4
-        ..strokeCap = StrokeCap.round
-        ..color = royal,
-    );
-    final rider = metric.getTangentForOffset(math.max(0, distance))!.position;
-    final point = Offset(s.width * .87, s.height * .36);
-    c.drawCircle(point, 9, Paint()..color = ink);
-    c.drawCircle(point, 3, Paint()..color = lime);
-    c.drawCircle(rider, 13, Paint()..color = Colors.white);
-    c.drawCircle(rider, 8, Paint()..color = royal);
-  }
-
-  void drawGps(Canvas canvas, Size size) {
-    var current = Offset(size.width * .55, size.height * .56);
-    if (trace.length > 1) {
-      final latitudes = trace.map((e) => e.$1);
-      final longitudes = trace.map((e) => e.$2);
-      final north = latitudes.reduce(math.max),
-          south = latitudes.reduce(math.min);
-      final east = longitudes.reduce(math.max),
-          west = longitudes.reduce(math.min);
-      final scale = math.min(
-        size.width * .76 / math.max(east - west, .0003),
-        size.height * .47 / math.max(north - south, .0003),
-      );
-      final geometry = Path();
-      for (final (i, (lat, lon)) in trace.indexed) {
-        current = Offset(
-          size.width * .5 + (lon - (east + west) / 2) * scale,
-          size.height * .56 + ((north + south) / 2 - lat) * scale,
-        );
-        if (i == 0) {
-          geometry.moveTo(current.dx, current.dy);
-        } else {
-          geometry.lineTo(current.dx, current.dy);
-        }
-      }
-      canvas.drawPath(
-        geometry,
-        Paint()
-          ..color = royal
-          ..strokeWidth = 4
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..style = PaintingStyle.stroke,
-      );
-    }
-    canvas.drawCircle(
-      current,
-      17,
-      Paint()..color = royal.withValues(alpha: .17),
-    );
-    canvas.drawCircle(current, 7, Paint()..color = royal);
-  }
-
-  @override
-  bool shouldRepaint(covariant _RoutePaint old) =>
-      old.progress != progress ||
-      old.simulated != simulated ||
-      old.trace != trace;
-}
-
 void notice(BuildContext context, Object message) {
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text('$message'), behavior: SnackBarBehavior.floating),
@@ -670,27 +477,74 @@ class ProductPicture extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
+    const symbols = [
+      Icons.circle_outlined,
+      Icons.grass_outlined,
+      Icons.breakfast_dining_outlined,
+      Icons.water_drop_outlined,
+      Icons.kitchen_outlined,
+      Icons.eco_outlined,
+      Icons.egg_outlined,
+      Icons.spa_outlined,
+      Icons.hive_outlined,
+    ];
     final i = index;
-    if (i == null || i < 0 || i > 8) {
-      return const Icon(Icons.shopping_bag_outlined, color: royal);
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: SizedBox.square(
-        dimension: size,
-        child: OverflowBox(
-          maxWidth: size * 3,
-          maxHeight: size * 3,
-          minWidth: size * 3,
-          minHeight: size * 3,
-          alignment: Alignment((i % 3 - 1).toDouble(), (i ~/ 3 - 1).toDouble()),
-          child: Image.asset(
-            'assets/produits.png',
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
-          ),
-        ),
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xffeef0e6),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Icon(
+        i != null && i >= 0 && i < symbols.length
+            ? symbols[i]
+            : Icons.shopping_bag_outlined,
+        color: const Color(0xff344b39),
+        size: size * .45,
       ),
     );
   }
+}
+
+class NeighborhoodArtwork extends StatelessWidget {
+  const NeighborhoodArtwork({super.key});
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    color: Color(0xff153d38),
+    child: CustomPaint(painter: _NeighborhoodRoute()),
+  );
+}
+
+class _NeighborhoodRoute extends CustomPainter {
+  const _NeighborhoodRoute();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * .48, 0)
+      ..lineTo(size.width * .62, size.height * .26)
+      ..lineTo(size.width * .83, size.height * .26)
+      ..lineTo(size.width * .91, size.height * .49)
+      ..lineTo(size.width, size.height * .49);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xff81b49a)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    for (final point in [
+      Offset(size.width * .62, size.height * .26),
+      Offset(size.width * .91, size.height * .49),
+    ]) {
+      canvas.drawCircle(point, 8, Paint()..color = const Color(0xffe8d99c));
+      canvas.drawCircle(point, 3, Paint()..color = const Color(0xff153d38));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NeighborhoodRoute oldDelegate) => false;
 }
